@@ -43,7 +43,7 @@ from ui.theme import AppTheme
 
 
 class DropZoneFrame(QFrame):
-    """支持拖入 PDF 文件的卡片区域"""
+    """支持拖入 PDF 文件的多巴胺卡片区域"""
 
     def __init__(self, on_files_dropped, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -55,13 +55,16 @@ class DropZoneFrame(QFrame):
     def _apply_style(self, active: bool) -> None:
         self._active = active
         bg = AppTheme.BG_DROP_ZONE_ACTIVE if active else AppTheme.BG_DROP_ZONE
-        border_col = AppTheme.BORDER_ACCENT if active else AppTheme.BORDER_LIGHT
+        border_col = AppTheme.BORDER_FOCUS if active else AppTheme.BORDER_ACCENT
         self.setStyleSheet(
             f"""
             DropZoneFrame {{
-                background-color: {bg};
-                border: 1.5px dashed {border_col};
-                border-radius: 10px;
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:1,
+                    stop:0 {bg}, stop:1 #FFF9EB
+                );
+                border: 2px dashed {border_col};
+                border-radius: 14px;
             }}
             """
         )
@@ -173,51 +176,52 @@ class MainWindow(QMainWindow):
         central = QWidget(self)
         self.setCentralWidget(central)
         root_layout = QVBoxLayout(central)
-        root_layout.setContentsMargins(16, 16, 16, 16)
-        root_layout.setSpacing(12)
+        root_layout.setContentsMargins(18, 18, 18, 18)
+        root_layout.setSpacing(14)
 
         # 顶部：文件导入与队列列表
         top_layout = QHBoxLayout()
-        top_layout.setSpacing(12)
+        top_layout.setSpacing(14)
 
         drop_zone = DropZoneFrame(self._add_pdf_paths, self)
         drop_layout = QVBoxLayout(drop_zone)
-        drop_layout.setContentsMargins(14, 14, 14, 14)
+        drop_layout.setContentsMargins(16, 16, 16, 16)
         drop_layout.setSpacing(8)
 
         lbl_drop_title = QLabel("拖入 PDF 文件到这里")
         lbl_drop_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_drop_title.setStyleSheet(
-            f"font-size: 14px; font-weight: 600; color: {AppTheme.TEXT_PRIMARY};"
+            f"font-size: 15px; font-weight: 700; color: {AppTheme.TEXT_PRIMARY};"
         )
 
         lbl_drop_hint = QLabel("纯本地处理，不上传文件\n支持多选导入、加密解锁与合并顺序调整")
         lbl_drop_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_drop_hint.setStyleSheet(
-            f"font-size: 12px; color: {AppTheme.TEXT_MUTED};"
+            f"font-size: 12px; color: {AppTheme.TEXT_MUTED}; line-height: 1.4;"
         )
 
         btn_pick = QPushButton("选择 PDF 文件")
         btn_pick.setObjectName("primaryBtn")
+        btn_pick.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_pick.clicked.connect(self._choose_files_dialog)
 
         drop_layout.addStretch(1)
         drop_layout.addWidget(lbl_drop_title)
         drop_layout.addWidget(lbl_drop_hint)
-        drop_layout.addSpacing(4)
+        drop_layout.addSpacing(6)
         drop_layout.addWidget(btn_pick, alignment=Qt.AlignmentFlag.AlignCenter)
         drop_layout.addStretch(1)
 
         list_panel = QFrame(self)
         list_panel.setObjectName("card")
         list_layout = QVBoxLayout(list_panel)
-        list_layout.setContentsMargins(12, 10, 12, 10)
-        list_layout.setSpacing(8)
+        list_layout.setContentsMargins(14, 12, 14, 12)
+        list_layout.setSpacing(10)
 
         header_row = QHBoxLayout()
         self._lbl_file_summary = QLabel("已载入 0 份 PDF")
         self._lbl_file_summary.setStyleSheet(
-            f"font-size: 13px; font-weight: 600; color: {AppTheme.TEXT_PRIMARY};"
+            f"font-size: 13px; font-weight: 700; color: {AppTheme.TEXT_PRIMARY};"
         )
         header_row.addWidget(self._lbl_file_summary)
         header_row.addStretch(1)
@@ -227,7 +231,8 @@ class MainWindow(QMainWindow):
         self._btn_remove = QPushButton("移除")
         self._btn_clear = QPushButton("清空")
         for b in (self._btn_move_up, self._btn_move_down, self._btn_remove, self._btn_clear):
-            b.setFixedHeight(26)
+            b.setFixedHeight(28)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_move_up.clicked.connect(lambda: self._move_selected(-1))
         self._btn_move_down.clicked.connect(lambda: self._move_selected(1))
         self._btn_remove.clicked.connect(self._remove_selected)
@@ -260,21 +265,23 @@ class MainWindow(QMainWindow):
         bottom_frame = QFrame(self)
         bottom_frame.setObjectName("card")
         bottom_layout = QVBoxLayout(bottom_frame)
-        bottom_layout.setContentsMargins(12, 10, 12, 10)
-        bottom_layout.setSpacing(8)
+        bottom_layout.setContentsMargins(14, 12, 14, 12)
+        bottom_layout.setSpacing(10)
 
         self._progress = QProgressBar(self)
         self._progress.setRange(0, 100)
         self._progress.setValue(0)
         self._progress.setTextVisible(True)
-        self._progress.setFixedHeight(18)
+        self._progress.setFixedHeight(20)
 
         status_row = QHBoxLayout()
         self._lbl_status = QLabel("就绪：请先载入 PDF 文件")
-        self._lbl_status.setStyleSheet(f"font-size: 12px; color: {AppTheme.TEXT_SECONDARY};")
+        self._lbl_status.setStyleSheet(f"font-size: 12px; font-weight: 500; color: {AppTheme.TEXT_SECONDARY};")
         self._lbl_status.setWordWrap(True)
 
         self._btn_open_out = QPushButton("打开输出位置")
+        self._btn_open_out.setObjectName("secondaryAccentBtn")
+        self._btn_open_out.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_open_out.setEnabled(False)
         self._btn_open_out.clicked.connect(self._open_output_location)
 
@@ -288,20 +295,25 @@ class MainWindow(QMainWindow):
     def _build_split_tab(self) -> QWidget:
         w = QWidget(self)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
 
         desc = QLabel("使用当前选中的 PDF（未选中时默认使用列表第一份），按页码提取为独立新文件。")
-        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY};")
+        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
 
         row = QHBoxLayout()
-        row.addWidget(QLabel("提取页码（留空则导出全部）："))
+        row.setSpacing(10)
+        lbl = QLabel("提取页码（留空则导出全部）：")
+        lbl.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
+        row.addWidget(lbl)
+
         self._txt_split_pages = QLineEdit(self)
         self._txt_split_pages.setPlaceholderText("例如：1-3, 5, 8-10")
         row.addWidget(self._txt_split_pages, stretch=1)
 
         self._btn_run_split = QPushButton("开始拆分并另存")
         self._btn_run_split.setObjectName("primaryBtn")
+        self._btn_run_split.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_split.clicked.connect(self._on_run_split)
         row.addWidget(self._btn_run_split)
 
@@ -313,19 +325,21 @@ class MainWindow(QMainWindow):
     def _build_merge_tab(self) -> QWidget:
         w = QWidget(self)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
 
         desc = QLabel("按上方文件列表的先后顺序，将多份 PDF 合并为一份新 PDF（可用“上移/下移”调整顺序）。")
-        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY};")
+        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
 
         row = QHBoxLayout()
+        row.setSpacing(10)
         self._lbl_merge_tip = QLabel("至少需要 2 份 PDF 才能合并")
-        self._lbl_merge_tip.setStyleSheet(f"color: {AppTheme.TEXT_MUTED};")
+        self._lbl_merge_tip.setStyleSheet(f"color: {AppTheme.TEXT_MUTED}; font-weight: 500;")
         row.addWidget(self._lbl_merge_tip, stretch=1)
 
         self._btn_run_merge = QPushButton("合并并另存")
         self._btn_run_merge.setObjectName("primaryBtn")
+        self._btn_run_merge.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_merge.clicked.connect(self._on_run_merge)
         row.addWidget(self._btn_run_merge)
 
@@ -337,25 +351,31 @@ class MainWindow(QMainWindow):
     def _build_compress_tab(self) -> QWidget:
         w = QWidget(self)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
 
         desc = QLabel("按实际渲染 DPI 压制超清内嵌图像并清理冗余对象。扫描件/多图 PDF 效果明显；纯文字 PDF 空间有限。")
-        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY};")
+        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
 
         row = QHBoxLayout()
-        row.addWidget(QLabel("压缩档位："))
+        row.setSpacing(10)
+        lbl = QLabel("压缩档位：")
+        lbl.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
+        row.addWidget(lbl)
+
         self._cmb_compress_preset = QComboBox(self)
         self._cmb_compress_preset.addItem("清晰优先（≤180 DPI，画质高）", "clear")
         self._cmb_compress_preset.addItem("均衡（≤135 DPI，推荐日常传材料）", "balanced")
         self._cmb_compress_preset.addItem("极限压小（≤96 DPI，适合严苛大小限制）", "compact")
         self._cmb_compress_preset.setCurrentIndex(1)
+        self._cmb_compress_preset.setCursor(Qt.CursorShape.PointingHandCursor)
         row.addWidget(self._cmb_compress_preset)
 
         row.addStretch(1)
 
         self._btn_run_compress = QPushButton("开始压小并另存")
         self._btn_run_compress.setObjectName("primaryBtn")
+        self._btn_run_compress.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_compress.clicked.connect(self._on_run_compress)
         row.addWidget(self._btn_run_compress)
 
@@ -367,36 +387,49 @@ class MainWindow(QMainWindow):
     def _build_to_images_tab(self) -> QWidget:
         w = QWidget(self)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
 
         desc = QLabel("将 PDF 页面渲染导出为图片到指定文件夹，适合发图预览、插入文档或逐页查看。")
-        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY};")
+        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
 
         row = QHBoxLayout()
-        row.addWidget(QLabel("页码（留空全部）："))
+        row.setSpacing(10)
+        lbl_p = QLabel("页码（留空全部）：")
+        lbl_p.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
+        row.addWidget(lbl_p)
+
         self._txt_img_pages = QLineEdit(self)
         self._txt_img_pages.setPlaceholderText("例如：1-5")
-        self._txt_img_pages.setFixedWidth(150)
+        self._txt_img_pages.setFixedWidth(140)
         row.addWidget(self._txt_img_pages)
 
-        row.addWidget(QLabel("格式："))
+        lbl_f = QLabel("格式：")
+        lbl_f.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
+        row.addWidget(lbl_f)
+
         self._cmb_img_fmt = QComboBox(self)
         self._cmb_img_fmt.addItem("PNG", "png")
         self._cmb_img_fmt.addItem("JPG", "jpg")
+        self._cmb_img_fmt.setCursor(Qt.CursorShape.PointingHandCursor)
         row.addWidget(self._cmb_img_fmt)
 
-        row.addWidget(QLabel("清晰度 (DPI)："))
+        lbl_d = QLabel("清晰度 (DPI)：")
+        lbl_d.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
+        row.addWidget(lbl_d)
+
         self._spn_dpi = QSpinBox(self)
         self._spn_dpi.setRange(72, 300)
         self._spn_dpi.setValue(150)
         self._spn_dpi.setSingleStep(25)
+        self._spn_dpi.setFixedWidth(84)
         row.addWidget(self._spn_dpi)
 
         row.addStretch(1)
 
         self._btn_run_to_img = QPushButton("导出图片")
         self._btn_run_to_img.setObjectName("primaryBtn")
+        self._btn_run_to_img.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_to_img.clicked.connect(self._on_run_to_images)
         row.addWidget(self._btn_run_to_img)
 
@@ -409,53 +442,177 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(
             f"""
             QMainWindow {{
-                background-color: {AppTheme.BG_MAIN};
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:1,
+                    stop:0 {AppTheme.BG_MAIN}, stop:0.55 #F5F3FF, stop:1 #FFF5F8
+                );
             }}
             QFrame#card {{
                 background-color: {AppTheme.BG_CARD};
-                border: 1px solid {AppTheme.BORDER_LIGHT};
-                border-radius: 10px;
+                border: 1.5px solid {AppTheme.BORDER_CARD};
+                border-radius: 14px;
             }}
             QTabWidget::pane {{
                 background-color: {AppTheme.BG_CARD};
-                border: 1px solid {AppTheme.BORDER_LIGHT};
-                border-radius: 10px;
+                border: 1.5px solid {AppTheme.BORDER_CARD};
+                border-top-right-radius: 14px;
+                border-bottom-left-radius: 14px;
+                border-bottom-right-radius: 14px;
                 top: -1px;
+            }}
+            QTabBar::tab {{
+                background-color: {AppTheme.BG_SUBTLE};
+                color: {AppTheme.TEXT_SECONDARY};
+                border: 1.5px solid {AppTheme.BORDER_LIGHT};
+                border-bottom: none;
+                border-top-left-radius: 10px;
+                border-top-right-radius: 10px;
+                padding: 8px 18px;
+                margin-right: 4px;
+                font-size: 12px;
+                font-weight: 600;
+            }}
+            QTabBar::tab:selected {{
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:0,
+                    stop:0 {AppTheme.PRIMARY_BTN}, stop:1 {AppTheme.ACCENT_CORAL}
+                );
+                color: #FFFFFF;
+                border-color: transparent;
+            }}
+            QTabBar::tab:hover:!selected {{
+                background-color: #EDE9FE;
+                color: {AppTheme.TEXT_PRIMARY};
             }}
             QPushButton {{
                 background-color: {AppTheme.BG_SUBTLE};
-                color: {AppTheme.TEXT_PRIMARY};
+                color: {AppTheme.TEXT_SECONDARY};
                 border: 1px solid {AppTheme.BORDER_LIGHT};
-                border-radius: 6px;
-                padding: 5px 12px;
+                border-radius: 8px;
+                padding: 6px 13px;
                 font-size: 12px;
+                font-weight: 600;
             }}
             QPushButton:hover:!disabled {{
-                background-color: #E2E8F0;
+                background-color: #E9D5FF;
+                color: {AppTheme.TEXT_PRIMARY};
             }}
             QPushButton:disabled {{
-                color: #94A3B8;
+                background-color: #F8FAFC;
+                color: #CBD5E1;
+                border-color: #E2E8F0;
             }}
             QPushButton#primaryBtn {{
-                background-color: {AppTheme.PRIMARY_BTN};
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:0,
+                    stop:0 {AppTheme.PRIMARY_BTN}, stop:1 {AppTheme.ACCENT_CORAL}
+                );
                 color: #FFFFFF;
                 border: none;
+                border-radius: 9px;
+                font-weight: 700;
+                padding: 7px 16px;
+            }}
+            QPushButton#primaryBtn:hover:!disabled {{
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:0,
+                    stop:0 {AppTheme.PRIMARY_BTN_HOVER}, stop:1 #F43F5E
+                );
+            }}
+            QPushButton#primaryBtn:pressed:!disabled {{
+                background: {AppTheme.PRIMARY_BTN_PRESSED};
+            }}
+            QPushButton#secondaryAccentBtn {{
+                background-color: #ECFDF5;
+                color: {AppTheme.SUCCESS_TEXT};
+                border: 1px solid #A7F3D0;
+                border-radius: 8px;
                 font-weight: 600;
                 padding: 6px 14px;
             }}
-            QPushButton#primaryBtn:hover:!disabled {{
-                background-color: {AppTheme.PRIMARY_BTN_HOVER};
+            QPushButton#secondaryAccentBtn:hover:!disabled {{
+                background-color: #D1FAE5;
             }}
-            QPushButton#primaryBtn:pressed:!disabled {{
-                background-color: {AppTheme.PRIMARY_BTN_PRESSED};
-            }}
-            QLineEdit, QComboBox, QSpinBox, QListWidget {{
-                background-color: #FFFFFF;
+            QLineEdit, QComboBox, QSpinBox {{
+                background-color: {AppTheme.BG_INPUT};
                 color: {AppTheme.TEXT_PRIMARY};
-                border: 1px solid {AppTheme.BORDER_LIGHT};
-                border-radius: 6px;
-                padding: 4px 8px;
+                border: 1.5px solid {AppTheme.BORDER_LIGHT};
+                border-radius: 8px;
+                padding: 5px 10px;
                 font-size: 12px;
+                font-weight: 500;
+            }}
+            QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{
+                border: 1.5px solid {AppTheme.BORDER_FOCUS};
+            }}
+            /* 隐藏 QComboBox 原生箭头，改用干净无原生箭头的下拉区域 */
+            QComboBox::drop-down {{
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 14px;
+                border: none;
+                background: transparent;
+            }}
+            QComboBox::down-arrow {{
+                image: none;
+                width: 0px;
+                height: 0px;
+                border: none;
+            }}
+            /* 彻底移除 QSpinBox 原生上下箭头 */
+            QSpinBox::up-button, QSpinBox::down-button {{
+                width: 0px;
+                height: 0px;
+                border: none;
+                background: transparent;
+            }}
+            QSpinBox::up-arrow, QSpinBox::down-arrow {{
+                image: none;
+                width: 0px;
+                height: 0px;
+                border: none;
+            }}
+            QListWidget {{
+                background-color: #FDFBFF;
+                color: {AppTheme.TEXT_PRIMARY};
+                border: 1.5px solid {AppTheme.BORDER_CARD};
+                border-radius: 10px;
+                padding: 4px;
+                font-size: 12px;
+            }}
+            QListWidget::item {{
+                padding: 6px 10px;
+                border-radius: 7px;
+                margin-bottom: 2px;
+            }}
+            QListWidget::item:selected {{
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #EDE9FE, stop:1 #FCE7F3
+                );
+                color: {AppTheme.TEXT_PRIMARY};
+                font-weight: 600;
+            }}
+            QListWidget::item:hover:!selected {{
+                background-color: #F5F3FF;
+            }}
+            QProgressBar {{
+                background-color: #F3E8FF;
+                border: 1px solid {AppTheme.BORDER_LIGHT};
+                border-radius: 10px;
+                text-align: center;
+                color: {AppTheme.TEXT_PRIMARY};
+                font-size: 11px;
+                font-weight: 700;
+            }}
+            QProgressBar::chunk {{
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:0,
+                    stop:0 {AppTheme.PRIMARY_BTN},
+                    stop:0.55 {AppTheme.ACCENT_CORAL},
+                    stop:1 {AppTheme.ACCENT_ORANGE}
+                );
+                border-radius: 9px;
             }}
             """
         )
@@ -604,7 +761,7 @@ class MainWindow(QMainWindow):
         self._btn_open_out.setEnabled(not busy and bool(self._last_output_target))
 
     def _set_status(self, msg: str, color: str) -> None:
-        self._lbl_status.setStyleSheet(f"font-size: 12px; color: {color};")
+        self._lbl_status.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {color};")
         self._lbl_status.setText(msg)
 
     def _start_worker(
