@@ -1,0 +1,28 @@
+from __future__ import annotations
+
+
+class AppTheme:
+    WINDOW_TITLE = "PDF 救急小盒子"
+    WINDOW_MIN_SIZE = (780, 540)
+    WINDOW_DEFAULT_SIZE = (860, 600)
+
+    BG_MAIN = "#F4F6F9"
+    BG_CARD = "#FFFFFF"
+    BG_DROP_ZONE = "#F8FAFC"
+    BG_DROP_ZONE_ACTIVE = "#EFF6FF"
+    BG_SUBTLE = "#F1F5F9"
+
+    BORDER_LIGHT = "#E2E8F0"
+    BORDER_ACCENT = "#2563EB"
+
+    TEXT_PRIMARY = "#0F172A"
+    TEXT_SECONDARY = "#475569"
+    TEXT_MUTED = "#64748B"
+
+    PRIMARY_BTN = "#2563EB"
+    PRIMARY_BTN_HOVER = "#1D4ED8"
+    PRIMARY_BTN_PRESSED = "#1E40AF"
+
+    SUCCESS_TEXT = "#15803D"
+    WARNING_TEXT = "#B45309"
+    ERROR_TEXT = "#B91C1C"
