@@ -22,6 +22,10 @@ COMPRESS_PRESETS: dict[str, dict[str, int]] = {
 }
 
 
+class InvalidPasswordError(PermissionError):
+    """PDF 密码缺失或错误导致的访问拒绝"""
+
+
 @dataclass
 class PdfInfo:
     path: str
@@ -64,10 +68,10 @@ def _open_pdf(pdf_path: str, password: str | None = None) -> fitz.Document:
     if doc.needs_pass:
         if not password:
             doc.close()
-            raise PermissionError(f"“{src.name}”已设置密码保护，请输入密码后重试。")
+            raise InvalidPasswordError(f"“{src.name}”已设置密码保护，请输入密码后重试。")
         if not doc.authenticate(password):
             doc.close()
-            raise PermissionError(f"“{src.name}”密码不正确。")
+            raise InvalidPasswordError(f"“{src.name}”密码不正确。")
 
     if doc.page_count <= 0:
         doc.close()
@@ -221,10 +225,8 @@ def merge_pdfs(
     total = len(input_paths)
     try:
         for idx, path_str in enumerate(input_paths, start=1):
-            pw = passwords.get(path_str)
-            if not pw:
-                norm_key = str(Path(path_str).resolve())
-                pw = passwords.get(norm_key)
+            norm_key = str(Path(path_str).resolve())
+            pw = passwords.get(norm_key) or passwords.get(path_str)
             src_doc = _open_pdf(path_str, password=pw)
             try:
                 merged.insert_pdf(src_doc)
@@ -286,12 +288,10 @@ def _recompress_image_xref(
     else:
         scale_ratio = 1.0
 
-    # 避免极端缩小导致文字完全糊成一片
     scale_ratio = max(0.25, min(1.0, scale_ratio))
     target_w = max(32, int(round(width * scale_ratio)))
     target_h = max(32, int(round(height * scale_ratio)))
 
-    # 若未发生有效降采样且原始已是较小 JPEG，跳过无意义重编码
     raw_ext = (base_img.get("ext") or "").lower()
     if scale_ratio >= 0.99 and raw_ext in ("jpg", "jpeg") and len(raw_bytes) < 40 * 1024 and jpeg_quality >= 70:
         return
@@ -319,21 +319,21 @@ def _recompress_image_xref(
     except (OSError, ValueError, UnidentifiedImageError):
         return
 
-    # 仅当新编码明显更小时才替换流，避免纯矢量/已高度压缩图越压越大
     if len(encoded_bytes) < len(raw_bytes) * 0.90:
         try:
-            doc.update_stream(xref, encoded_bytes)
             doc.xref_set_key(xref, "Subtype", "/Image")
             doc.xref_set_key(xref, "Type", "/XObject")
             doc.xref_set_key(xref, "Width", str(target_w))
             doc.xref_set_key(xref, "Height", str(target_h))
             doc.xref_set_key(xref, "ColorSpace", "/DeviceRGB")
             doc.xref_set_key(xref, "Filter", "/DCTDecode")
-            for obsolete_key in ("SMask", "DecodeParms", "BitsPerComponent"):
+            doc.xref_set_key(xref, "BitsPerComponent", "8")
+            for obsolete_key in ("SMask", "DecodeParms"):
                 try:
                     doc.xref_set_key(xref, obsolete_key, "null")
                 except (fitz.FileDataError, RuntimeError, ValueError):
                     pass
+            doc.update_stream(xref, encoded_bytes)
         except (fitz.FileDataError, RuntimeError, ValueError):
             pass
 

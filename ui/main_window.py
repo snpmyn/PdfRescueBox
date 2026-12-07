@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from core.pdf_service import (
     CompressResult,
+    InvalidPasswordError,
     PdfInfo,
     compress_pdf,
     format_bytes,
@@ -122,18 +124,13 @@ class MainWindow(QMainWindow):
         return os.path.normcase(os.path.abspath(path))
 
     def _get_password(self, path: str) -> str | None:
-        norm = self._norm_path(path)
-        return self._passwords.get(norm) or self._passwords.get(path)
+        return self._passwords.get(self._norm_path(path))
 
     def _set_password(self, path: str, password: str) -> None:
-        norm = self._norm_path(path)
-        self._passwords[norm] = password
-        self._passwords[path] = password
+        self._passwords[self._norm_path(path)] = password
 
     def _clear_password(self, path: str) -> None:
-        norm = self._norm_path(path)
-        self._passwords.pop(norm, None)
-        self._passwords.pop(path, None)
+        self._passwords.pop(self._norm_path(path), None)
 
     def _prompt_password(self, file_name: str, prompt_text: str | None = None) -> str | None:
         text, ok = QInputDialog.getText(
@@ -163,7 +160,7 @@ class MainWindow(QMainWindow):
                 if not info.needs_password and pw is not None:
                     self._set_password(info.path, pw)
                 return not info.needs_password
-            except PermissionError as exc:
+            except InvalidPasswordError as exc:
                 self._clear_password(info.path)
                 pw = self._prompt_password(info.file_name, f"{exc}\n请重新输入密码：")
                 if pw is None:
@@ -244,7 +241,9 @@ class MainWindow(QMainWindow):
         header_row.addWidget(self._btn_clear)
 
         self._file_list = QListWidget(self)
+        self._file_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._file_list.currentRowChanged.connect(lambda _row: self._refresh_ui_state())
+        self._file_list.itemSelectionChanged.connect(self._refresh_ui_state)
 
         list_layout.addLayout(header_row)
         list_layout.addWidget(self._file_list)
@@ -419,7 +418,7 @@ class MainWindow(QMainWindow):
         row.addWidget(lbl_d)
 
         self._spn_dpi = QSpinBox(self)
-        self._spn_dpi.setRange(72, 300)
+        self._spn_dpi.setRange(72, 400)
         self._spn_dpi.setValue(150)
         self._spn_dpi.setSingleStep(25)
         self._spn_dpi.setFixedWidth(84)
@@ -645,7 +644,7 @@ class MainWindow(QMainWindow):
                             info = inspect_pdf(p, password=pw)
                             if not info.needs_password:
                                 self._set_password(p, pw)
-                        except PermissionError as pw_exc:
+                        except InvalidPasswordError as pw_exc:
                             errors.append(str(pw_exc))
                 self._files.append(info)
                 existing_norm.add(norm)
@@ -699,13 +698,21 @@ class MainWindow(QMainWindow):
         self._refresh_ui_state()
 
     def _remove_selected(self) -> None:
-        row = self._file_list.currentRow()
-        if row < 0 or row >= len(self._files):
-            return
-        removed = self._files.pop(row)
-        if all(self._norm_path(f.path) != self._norm_path(removed.path) for f in self._files):
-            self._clear_password(removed.path)
-        self._rebuild_file_list(select_row=row)
+        selected_rows = sorted({idx.row() for idx in self._file_list.selectedIndexes()})
+        if not selected_rows:
+            row = self._file_list.currentRow()
+            if row < 0 or row >= len(self._files):
+                return
+            selected_rows = [row]
+
+        first_row = selected_rows[0]
+        for row in reversed(selected_rows):
+            if 0 <= row < len(self._files):
+                removed = self._files.pop(row)
+                if all(self._norm_path(f.path) != self._norm_path(removed.path) for f in self._files):
+                    self._clear_password(removed.path)
+
+        self._rebuild_file_list(select_row=first_row)
         self._refresh_ui_state()
 
     def _clear_files(self) -> None:
@@ -738,10 +745,18 @@ class MainWindow(QMainWindow):
                 f"已载入 {count} 份 PDF · 共 {total_pages} 页 · {format_bytes(total_bytes)}{locked_suffix}"
             )
 
+        selected_count = len(self._file_list.selectedIndexes())
         row = self._file_list.currentRow()
-        self._btn_move_up.setEnabled(not busy and count > 1 and row > 0)
-        self._btn_move_down.setEnabled(not busy and count > 1 and 0 <= row < count - 1)
-        self._btn_remove.setEnabled(not busy and 0 <= row < count)
+        # noinspection PyChainedComparisons
+        has_valid_row = row >= 0 and row < count
+        can_move_down = has_valid_row and row < count - 1
+        can_remove = count > 0 and (selected_count > 0 or has_valid_row)
+
+        # noinspection PyChainedComparisons
+        self._btn_move_up.setEnabled(not busy and count > 1 and selected_count <= 1 and row > 0)
+        # noinspection PyChainedComparisons
+        self._btn_move_down.setEnabled(not busy and count > 1 and selected_count <= 1 and can_move_down)
+        self._btn_remove.setEnabled(not busy and can_remove)
         self._btn_clear.setEnabled(not busy and count > 0)
 
         has_one = not busy and count >= 1
@@ -802,7 +817,7 @@ class MainWindow(QMainWindow):
         self._progress.setValue(100)
         on_done(result)
 
-    def _on_worker_failed(self, err_msg: str) -> None:
+    def _on_worker_failed(self, err_msg: str, is_password_error: bool) -> None:
         self._progress.setValue(0)
         self._set_status(err_msg, AppTheme.ERROR_TEXT)
 
@@ -811,12 +826,13 @@ class MainWindow(QMainWindow):
         self._retry_callback = None
         self._retry_target_path = None
 
-        if retry_cb and target_path and ("密码" in err_msg):
+        if is_password_error and retry_cb and target_path:
             self._clear_password(target_path)
             pw = self._prompt_password(Path(target_path).name, f"{err_msg}\n请重新输入密码：")
             if pw is not None:
                 self._set_password(target_path, pw)
                 self._rebuild_file_list(select_row=self._file_list.currentRow())
+                self._worker = None
                 retry_cb()
                 return
 
@@ -890,14 +906,20 @@ class MainWindow(QMainWindow):
         if not out_path:
             return
         paths = [f.path for f in self._files]
-        pw_map = dict(self._passwords)
-        self._start_worker(
-            merge_pdfs,
-            paths,
-            out_path,
-            passwords=pw_map,
-            on_done=self._on_merge_done,
-        )
+
+        def _run_merge_task() -> None:
+            pw_map = {self._norm_path(p): self._get_password(p) for p in paths if self._get_password(p) is not None}
+            self._start_worker(
+                merge_pdfs,
+                paths,
+                out_path,
+                passwords=pw_map,
+                on_done=self._on_merge_done,
+                retry_callback=_run_merge_task,
+                retry_target_path=paths[0],
+            )
+
+        _run_merge_task()
 
     def _on_merge_done(self, saved_path: str) -> None:
         self._last_output_target = saved_path
@@ -1013,15 +1035,33 @@ class MainWindow(QMainWindow):
         if not folder.exists():
             return
 
-        if sys.platform.startswith("win"):
-            if target.is_file():
-                subprocess.Popen(["explorer", "/select,", str(target)])
+        try:
+            if sys.platform.startswith("win"):
+                if target.is_file():
+                    subprocess.Popen(["explorer", "/select,", str(target)])
+                else:
+                    os.startfile(str(folder))
+            elif sys.platform == "darwin":
+                if target.is_file():
+                    subprocess.Popen(["open", "-R", str(target)])
+                else:
+                    subprocess.Popen(["open", str(folder)])
             else:
-                os.startfile(str(folder))
-        elif sys.platform == "darwin":
-            if target.is_file():
-                subprocess.Popen(["open", "-R", str(target)])
-            else:
-                subprocess.Popen(["open", str(folder)])
-        else:
-            subprocess.Popen(["xdg-open", str(folder)])
+                subprocess.Popen(["xdg-open", str(folder)])
+        except OSError as exc:
+            self._set_status(f"无法打开输出位置：{exc}", AppTheme.ERROR_TEXT)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            reply = QMessageBox.question(
+                self,
+                "任务仍在运行",
+                "当前有 PDF 任务正在后台处理，确定要立即退出吗？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self._worker.wait(3000)
+        super().closeEvent(event)
