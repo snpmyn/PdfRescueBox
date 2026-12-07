@@ -13,7 +13,7 @@ from PIL import Image, UnidentifiedImageError
 ProgressCallback = Callable[[int, int, str], None]
 
 COMPRESS_PRESETS: dict[str, dict[str, int]] = {
-    # 清晰优先：保留较高分辨率与画质，适度清理冗余与压缩大图
+    # 清晰优先：保留较高 DPI 与画质，仅适度压制超清大图
     "clear": {"max_dpi": 180, "jpeg_quality": 85},
     # 均衡：适合日常传材料、发邮件，兼顾清晰度与体积
     "balanced": {"max_dpi": 135, "jpeg_quality": 72},
@@ -29,6 +29,7 @@ class PdfInfo:
     page_count: int
     file_size_bytes: int
     is_encrypted: bool
+    needs_password: bool = False
 
 
 @dataclass
@@ -63,7 +64,7 @@ def _open_pdf(pdf_path: str, password: str | None = None) -> fitz.Document:
     if doc.needs_pass:
         if not password:
             doc.close()
-            raise PermissionError(f"“{src.name}”已设置密码保护，暂不支持直接处理。")
+            raise PermissionError(f"“{src.name}”已设置密码保护，请输入密码后重试。")
         if not doc.authenticate(password):
             doc.close()
             raise PermissionError(f"“{src.name}”密码不正确。")
@@ -77,15 +78,47 @@ def _open_pdf(pdf_path: str, password: str | None = None) -> fitz.Document:
 
 def inspect_pdf(pdf_path: str, password: str | None = None) -> PdfInfo:
     src = Path(pdf_path)
-    size_bytes = src.stat().st_size if src.exists() else 0
-    doc = _open_pdf(pdf_path, password=password)
+    if not src.is_file():
+        raise FileNotFoundError(f"文件不存在：{pdf_path}")
+
+    size_bytes = src.stat().st_size
     try:
+        doc = fitz.open(str(src))
+    except (fitz.FileDataError, RuntimeError, OSError) as exc:
+        raise ValueError(f"无法打开 PDF（可能已损坏或非标准格式）：{src.name}") from exc
+
+    try:
+        if doc.needs_pass:
+            if password and doc.authenticate(password):
+                if doc.page_count <= 0:
+                    raise ValueError(f"“{src.name}”没有可用页面。")
+                return PdfInfo(
+                    path=str(src.resolve()),
+                    file_name=src.name,
+                    page_count=doc.page_count,
+                    file_size_bytes=size_bytes,
+                    is_encrypted=True,
+                    needs_password=False,
+                )
+            return PdfInfo(
+                path=str(src.resolve()),
+                file_name=src.name,
+                page_count=0,
+                file_size_bytes=size_bytes,
+                is_encrypted=True,
+                needs_password=True,
+            )
+
+        if doc.page_count <= 0:
+            raise ValueError(f"“{src.name}”没有可用页面。")
+
         return PdfInfo(
             path=str(src.resolve()),
             file_name=src.name,
             page_count=doc.page_count,
             file_size_bytes=size_bytes,
             is_encrypted=bool(doc.is_encrypted),
+            needs_password=False,
         )
     finally:
         doc.close()
@@ -188,7 +221,11 @@ def merge_pdfs(
     total = len(input_paths)
     try:
         for idx, path_str in enumerate(input_paths, start=1):
-            src_doc = _open_pdf(path_str, password=passwords.get(path_str))
+            pw = passwords.get(path_str)
+            if not pw:
+                norm_key = str(Path(path_str).resolve())
+                pw = passwords.get(norm_key)
+            src_doc = _open_pdf(path_str, password=pw)
             try:
                 merged.insert_pdf(src_doc)
             finally:
@@ -206,8 +243,29 @@ def merge_pdfs(
         merged.close()
 
 
-def _recompress_image_xref(doc: fitz.Document, xref: int, max_dpi: int, jpeg_quality: int) -> None:
-    """对单张嵌入图像做尺寸/质量适度重编码，若结果不比原流更小则跳过"""
+def _calc_effective_dpi(width: int, height: int, rects: list[fitz.Rect]) -> float | None:
+    """根据图像在页面中的实际显示矩形框估算有效 DPI；无法计算时返回 None"""
+    if width <= 0 or height <= 0 or not rects:
+        return None
+    dpis: list[float] = []
+    for rect in rects:
+        w_pt = float(rect.width)
+        h_pt = float(rect.height)
+        if w_pt > 1.0 and h_pt > 1.0:
+            dpi_x = width / (w_pt / 72.0)
+            dpi_y = height / (h_pt / 72.0)
+            dpis.append(max(dpi_x, dpi_y))
+    return max(dpis) if dpis else None
+
+
+def _recompress_image_xref(
+        doc: fitz.Document,
+        xref: int,
+        max_dpi: int,
+        jpeg_quality: int,
+        rects: list[fitz.Rect],
+) -> None:
+    """结合实际 DPI 与档位质量重编码单张嵌入图像，仅当体积明显变小时替换流"""
     try:
         base_img = doc.extract_image(xref)
     except (fitz.FileDataError, RuntimeError, ValueError):
@@ -222,20 +280,25 @@ def _recompress_image_xref(doc: fitz.Document, xref: int, max_dpi: int, jpeg_qua
     if width < 64 or height < 64:
         return
 
-    if max_dpi <= 96:
-        scale_ratio = 0.65
-    elif max_dpi <= 135:
-        scale_ratio = 0.80
+    effective_dpi = _calc_effective_dpi(width, height, rects)
+    if effective_dpi is not None and effective_dpi > max_dpi:
+        scale_ratio = max_dpi / effective_dpi
     else:
-        scale_ratio = 0.92
+        scale_ratio = 1.0
 
+    # 避免极端缩小导致文字完全糊成一片
+    scale_ratio = max(0.25, min(1.0, scale_ratio))
     target_w = max(32, int(round(width * scale_ratio)))
     target_h = max(32, int(round(height * scale_ratio)))
+
+    # 若未发生有效降采样且原始已是较小 JPEG，跳过无意义重编码
+    raw_ext = (base_img.get("ext") or "").lower()
+    if scale_ratio >= 0.99 and raw_ext in ("jpg", "jpeg") and len(raw_bytes) < 40 * 1024 and jpeg_quality >= 70:
+        return
 
     try:
         with Image.open(io.BytesIO(raw_bytes)) as pil_img:
             if pil_img.mode in ("RGBA", "LA", "P"):
-                # 含透明通道的图像转 RGB（白底合成）以便进行 JPEG 压缩
                 rgba = pil_img.convert("RGBA")
                 bg = Image.new("RGB", rgba.size, (255, 255, 255))
                 bg.paste(rgba, mask=rgba.split()[-1])
@@ -247,6 +310,8 @@ def _recompress_image_xref(doc: fitz.Document, xref: int, max_dpi: int, jpeg_qua
 
             if target_w < rgb_img.width or target_h < rgb_img.height:
                 rgb_img = rgb_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+            else:
+                target_w, target_h = rgb_img.width, rgb_img.height
 
             out_buf = io.BytesIO()
             rgb_img.save(out_buf, format="JPEG", quality=jpeg_quality, optimize=True)
@@ -255,10 +320,9 @@ def _recompress_image_xref(doc: fitz.Document, xref: int, max_dpi: int, jpeg_qua
         return
 
     # 仅当新编码明显更小时才替换流，避免纯矢量/已高度压缩图越压越大
-    if len(encoded_bytes) < len(raw_bytes) * 0.92:
+    if len(encoded_bytes) < len(raw_bytes) * 0.90:
         try:
             doc.update_stream(xref, encoded_bytes)
-            # 同步更新图像字典宽高与颜色空间，避免渲染异常
             doc.xref_set_key(xref, "Subtype", "/Image")
             doc.xref_set_key(xref, "Type", "/XObject")
             doc.xref_set_key(xref, "Width", str(target_w))
@@ -281,7 +345,7 @@ def compress_pdf(
         password: str | None = None,
         progress_cb: ProgressCallback | None = None,
 ) -> CompressResult:
-    """本地压缩 PDF：重编码过大的内嵌图像 + 清理冗余对象 + 流压缩"""
+    """本地压缩 PDF：按实际 DPI 重编码超标内嵌图像 + 清理冗余对象 + 流压缩"""
     cfg = COMPRESS_PRESETS.get(preset, COMPRESS_PRESETS["balanced"])
     max_dpi = cfg["max_dpi"]
     jpeg_quality = cfg["jpeg_quality"]
@@ -292,18 +356,41 @@ def compress_pdf(
     doc = _open_pdf(input_path, password=password)
     try:
         total_pages = doc.page_count
-        seen_xrefs: set[int] = set()
+        xref_rects: dict[int, list[fitz.Rect]] = {}
+        xref_order: list[int] = []
 
         for page_idx in range(total_pages):
             page = doc[page_idx]
             for img_info in page.get_images(full=True):
                 xref = int(img_info[0])
-                if xref > 0 and xref not in seen_xrefs:
-                    seen_xrefs.add(xref)
-                    _recompress_image_xref(doc, xref, max_dpi=max_dpi, jpeg_quality=jpeg_quality)
+                if xref <= 0:
+                    continue
+                if xref not in xref_rects:
+                    xref_rects[xref] = []
+                    xref_order.append(xref)
+                try:
+                    xref_rects[xref].extend(page.get_image_rects(xref))
+                except (fitz.FileDataError, RuntimeError, ValueError):
+                    pass
 
             if progress_cb:
-                progress_cb(page_idx + 1, total_pages, f"正在优化第 {page_idx + 1}/{total_pages} 页...")
+                progress_cb(page_idx + 1, total_pages * 2, f"正在扫描第 {page_idx + 1}/{total_pages} 页图像...")
+
+        img_total = max(1, len(xref_order))
+        for idx, xref in enumerate(xref_order, start=1):
+            _recompress_image_xref(
+                doc,
+                xref,
+                max_dpi=max_dpi,
+                jpeg_quality=jpeg_quality,
+                rects=xref_rects.get(xref, []),
+            )
+            if progress_cb:
+                progress_cb(
+                    total_pages + int(idx / img_total * total_pages),
+                    total_pages * 2,
+                    f"正在优化图像 ({idx}/{len(xref_order)})...",
+                )
 
         out_file = Path(output_path)
         out_file.parent.mkdir(parents=True, exist_ok=True)

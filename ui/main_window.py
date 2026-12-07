@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -102,12 +104,70 @@ class MainWindow(QMainWindow):
         self.resize(*AppTheme.WINDOW_DEFAULT_SIZE)
 
         self._files: list[PdfInfo] = []
+        self._passwords: dict[str, str] = {}
         self._worker: PdfTaskWorker | None = None
         self._last_output_target: str | None = None
+        self._retry_callback: Callable[[], None] | None = None
+        self._retry_target_path: str | None = None
 
         self._init_ui()
         self._apply_base_styles()
         self._refresh_ui_state()
+
+    @staticmethod
+    def _norm_path(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    def _get_password(self, path: str) -> str | None:
+        norm = self._norm_path(path)
+        return self._passwords.get(norm) or self._passwords.get(path)
+
+    def _set_password(self, path: str, password: str) -> None:
+        norm = self._norm_path(path)
+        self._passwords[norm] = password
+        self._passwords[path] = password
+
+    def _clear_password(self, path: str) -> None:
+        norm = self._norm_path(path)
+        self._passwords.pop(norm, None)
+        self._passwords.pop(path, None)
+
+    def _prompt_password(self, file_name: str, prompt_text: str | None = None) -> str | None:
+        text, ok = QInputDialog.getText(
+            self,
+            "输入 PDF 密码",
+            prompt_text or f"“{file_name}”受密码保护，请输入打开密码：",
+            QLineEdit.EchoMode.Password,
+            "",
+        )
+        if not ok:
+            return None
+        return text
+
+    def _ensure_pdf_unlocked(self, info: PdfInfo) -> bool:
+        """确保加密 PDF 已输入并校验通过密码"""
+        if not info.is_encrypted and not info.needs_password:
+            return True
+
+        pw = self._get_password(info.path)
+        while True:
+            try:
+                updated = inspect_pdf(info.path, password=pw)
+                info.page_count = updated.page_count
+                info.file_size_bytes = updated.file_size_bytes
+                info.is_encrypted = updated.is_encrypted
+                info.needs_password = updated.needs_password
+                if not info.needs_password and pw is not None:
+                    self._set_password(info.path, pw)
+                return not info.needs_password
+            except PermissionError as exc:
+                self._clear_password(info.path)
+                pw = self._prompt_password(info.file_name, f"{exc}\n请重新输入密码：")
+                if pw is None:
+                    return False
+            except Exception as exc:
+                QMessageBox.warning(self, "无法解锁文件", str(exc))
+                return False
 
     def _init_ui(self) -> None:
         central = QWidget(self)
@@ -131,7 +191,7 @@ class MainWindow(QMainWindow):
             f"font-size: 14px; font-weight: 600; color: {AppTheme.TEXT_PRIMARY};"
         )
 
-        lbl_drop_hint = QLabel("纯本地处理，不上传文件\n支持多选导入与合并顺序调整")
+        lbl_drop_hint = QLabel("纯本地处理，不上传文件\n支持多选导入、加密解锁与合并顺序调整")
         lbl_drop_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_drop_hint.setStyleSheet(
             f"font-size: 12px; color: {AppTheme.TEXT_MUTED};"
@@ -280,15 +340,15 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
 
-        desc = QLabel("对内嵌大图做适度重编码并清理冗余流。扫描件/多图 PDF 效果明显；纯文字排版 PDF 空间有限。")
+        desc = QLabel("按实际渲染 DPI 压制超清内嵌图像并清理冗余对象。扫描件/多图 PDF 效果明显；纯文字 PDF 空间有限。")
         desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY};")
 
         row = QHBoxLayout()
         row.addWidget(QLabel("压缩档位："))
         self._cmb_compress_preset = QComboBox(self)
-        self._cmb_compress_preset.addItem("清晰优先（画质高，适度瘦身）", "clear")
-        self._cmb_compress_preset.addItem("均衡（推荐，适合日常传材料）", "balanced")
-        self._cmb_compress_preset.addItem("极限压小（适合严苛大小限制）", "compact")
+        self._cmb_compress_preset.addItem("清晰优先（≤180 DPI，画质高）", "clear")
+        self._cmb_compress_preset.addItem("均衡（≤135 DPI，推荐日常传材料）", "balanced")
+        self._cmb_compress_preset.addItem("极限压小（≤96 DPI，适合严苛大小限制）", "compact")
         self._cmb_compress_preset.setCurrentIndex(1)
         row.addWidget(self._cmb_compress_preset)
 
@@ -411,16 +471,25 @@ class MainWindow(QMainWindow):
             self._add_pdf_paths(paths)
 
     def _add_pdf_paths(self, paths: list[str]) -> None:
-        existing_norm = {os.path.normcase(os.path.abspath(p.path)) for p in self._files}
+        existing_norm = {self._norm_path(p.path) for p in self._files}
         errors: list[str] = []
         added_any = False
 
         for p in paths:
-            norm = os.path.normcase(os.path.abspath(p))
+            norm = self._norm_path(p)
             if norm in existing_norm:
                 continue
             try:
-                info = inspect_pdf(p)
+                info = inspect_pdf(p, password=self._get_password(p))
+                if info.needs_password:
+                    pw = self._prompt_password(info.file_name)
+                    if pw is not None:
+                        try:
+                            info = inspect_pdf(p, password=pw)
+                            if not info.needs_password:
+                                self._set_password(p, pw)
+                        except PermissionError as pw_exc:
+                            errors.append(str(pw_exc))
                 self._files.append(info)
                 existing_norm.add(norm)
                 added_any = True
@@ -434,14 +503,20 @@ class MainWindow(QMainWindow):
         self._refresh_ui_state()
 
         if errors:
-            QMessageBox.warning(self, "部分文件未能载入", "\n".join(errors[:5]))
+            QMessageBox.warning(self, "部分文件提示", "\n".join(errors[:5]))
 
     def _rebuild_file_list(self, select_row: int | None = None, select_last: bool = False) -> None:
         self._file_list.blockSignals(True)
         self._file_list.clear()
         for idx, info in enumerate(self._files, start=1):
-            lock_tag = " [加密]" if info.is_encrypted else ""
-            text = f"{idx}. {info.file_name}{lock_tag}  |  {info.page_count} 页  |  {format_bytes(info.file_size_bytes)}"
+            if info.needs_password:
+                lock_tag = " [加密·待输密码]"
+            elif info.is_encrypted:
+                lock_tag = " [加密·已解锁]"
+            else:
+                lock_tag = ""
+            page_text = "未知页数" if info.needs_password else f"{info.page_count} 页"
+            text = f"{idx}. {info.file_name}{lock_tag}  |  {page_text}  |  {format_bytes(info.file_size_bytes)}"
             item = QListWidgetItem(text)
             item.setToolTip(info.path)
             self._file_list.addItem(item)
@@ -470,12 +545,15 @@ class MainWindow(QMainWindow):
         row = self._file_list.currentRow()
         if row < 0 or row >= len(self._files):
             return
-        self._files.pop(row)
+        removed = self._files.pop(row)
+        if all(self._norm_path(f.path) != self._norm_path(removed.path) for f in self._files):
+            self._clear_password(removed.path)
         self._rebuild_file_list(select_row=row)
         self._refresh_ui_state()
 
     def _clear_files(self) -> None:
         self._files.clear()
+        self._passwords.clear()
         self._file_list.clear()
         self._refresh_ui_state()
         self._set_status("已清空文件列表", AppTheme.TEXT_SECONDARY)
@@ -491,14 +569,16 @@ class MainWindow(QMainWindow):
     def _refresh_ui_state(self) -> None:
         busy = self._worker is not None and self._worker.isRunning()
         count = len(self._files)
-        total_pages = sum(f.page_count for f in self._files)
+        total_pages = sum(f.page_count for f in self._files if not f.needs_password)
         total_bytes = sum(f.file_size_bytes for f in self._files)
+        locked_count = sum(1 for f in self._files if f.needs_password)
 
         if count == 0:
             self._lbl_file_summary.setText("已载入 0 份 PDF")
         else:
+            locked_suffix = f" · {locked_count} 份待解锁" if locked_count > 0 else ""
             self._lbl_file_summary.setText(
-                f"已载入 {count} 份 PDF · 共 {total_pages} 页 · {format_bytes(total_bytes)}"
+                f"已载入 {count} 份 PDF · 共 {total_pages} 页 · {format_bytes(total_bytes)}{locked_suffix}"
             )
 
         row = self._file_list.currentRow()
@@ -527,9 +607,19 @@ class MainWindow(QMainWindow):
         self._lbl_status.setStyleSheet(f"font-size: 12px; color: {color};")
         self._lbl_status.setText(msg)
 
-    def _start_worker(self, func, *args, on_done, **kwargs) -> None:
+    def _start_worker(
+            self,
+            func,
+            *args,
+            on_done,
+            retry_callback: Callable[[], None] | None = None,
+            retry_target_path: str | None = None,
+            **kwargs,
+    ) -> None:
         if self._worker is not None and self._worker.isRunning():
             return
+        self._retry_callback = retry_callback
+        self._retry_target_path = retry_target_path
         self._progress.setRange(0, 100)
         self._progress.setValue(0)
         self._set_status("正在处理...", AppTheme.TEXT_PRIMARY)
@@ -550,12 +640,29 @@ class MainWindow(QMainWindow):
         self._set_status(message, AppTheme.TEXT_PRIMARY)
 
     def _on_worker_success(self, on_done, result: object) -> None:
+        self._retry_callback = None
+        self._retry_target_path = None
         self._progress.setValue(100)
         on_done(result)
 
     def _on_worker_failed(self, err_msg: str) -> None:
         self._progress.setValue(0)
         self._set_status(err_msg, AppTheme.ERROR_TEXT)
+
+        retry_cb = self._retry_callback
+        target_path = self._retry_target_path
+        self._retry_callback = None
+        self._retry_target_path = None
+
+        if retry_cb and target_path and ("密码" in err_msg):
+            self._clear_password(target_path)
+            pw = self._prompt_password(Path(target_path).name, f"{err_msg}\n请重新输入密码：")
+            if pw is not None:
+                self._set_password(target_path, pw)
+                self._rebuild_file_list(select_row=self._file_list.currentRow())
+                retry_cb()
+                return
+
         QMessageBox.warning(self, "处理失败", err_msg)
 
     def _on_worker_finished(self) -> None:
@@ -564,9 +671,11 @@ class MainWindow(QMainWindow):
 
     def _on_run_split(self) -> None:
         target = self._active_pdf()
-        if not target:
+        if target is None or not self._ensure_pdf_unlocked(target):
             return
-        default_name = str(Path(target.path).with_name(f"{Path(target.path).stem}_拆分.pdf"))
+        pdf_info: PdfInfo = target
+        self._rebuild_file_list(select_row=self._file_list.currentRow())
+        default_name = str(Path(pdf_info.path).with_name(f"{Path(pdf_info.path).stem}_拆分.pdf"))
         out_path, _ = QFileDialog.getSaveFileName(
             self,
             "保存拆分后的 PDF",
@@ -576,12 +685,29 @@ class MainWindow(QMainWindow):
         if not out_path:
             return
         expr = self._txt_split_pages.text()
+        pw = self._get_password(pdf_info.path)
+
+        def _run_split_task() -> None:
+            self._start_worker(
+                split_pdf,
+                pdf_info.path,
+                out_path,
+                page_expr=expr,
+                password=self._get_password(pdf_info.path),
+                on_done=self._on_split_done,
+                retry_callback=_run_split_task,
+                retry_target_path=pdf_info.path,
+            )
+
         self._start_worker(
             split_pdf,
-            target.path,
+            pdf_info.path,
             out_path,
             page_expr=expr,
+            password=pw,
             on_done=self._on_split_done,
+            retry_callback=_run_split_task,
+            retry_target_path=pdf_info.path,
         )
 
     def _on_split_done(self, saved_path: str) -> None:
@@ -591,6 +717,11 @@ class MainWindow(QMainWindow):
     def _on_run_merge(self) -> None:
         if len(self._files) < 2:
             return
+        for info in self._files:
+            if not self._ensure_pdf_unlocked(info):
+                return
+        self._rebuild_file_list(select_row=self._file_list.currentRow())
+
         first_dir = str(Path(self._files[0].path).parent)
         default_name = str(Path(first_dir) / "合并输出.pdf")
         out_path, _ = QFileDialog.getSaveFileName(
@@ -602,10 +733,12 @@ class MainWindow(QMainWindow):
         if not out_path:
             return
         paths = [f.path for f in self._files]
+        pw_map = dict(self._passwords)
         self._start_worker(
             merge_pdfs,
             paths,
             out_path,
+            passwords=pw_map,
             on_done=self._on_merge_done,
         )
 
@@ -615,10 +748,12 @@ class MainWindow(QMainWindow):
 
     def _on_run_compress(self) -> None:
         target = self._active_pdf()
-        if not target:
+        if target is None or not self._ensure_pdf_unlocked(target):
             return
+        pdf_info: PdfInfo = target
+        self._rebuild_file_list(select_row=self._file_list.currentRow())
         preset = self._cmb_compress_preset.currentData() or "balanced"
-        default_name = str(Path(target.path).with_name(f"{Path(target.path).stem}_已压小.pdf"))
+        default_name = str(Path(pdf_info.path).with_name(f"{Path(pdf_info.path).stem}_已压小.pdf"))
         out_path, _ = QFileDialog.getSaveFileName(
             self,
             "保存压小后的 PDF",
@@ -627,12 +762,29 @@ class MainWindow(QMainWindow):
         )
         if not out_path:
             return
+        pw = self._get_password(pdf_info.path)
+
+        def _run_compress_task() -> None:
+            self._start_worker(
+                compress_pdf,
+                pdf_info.path,
+                out_path,
+                preset=preset,
+                password=self._get_password(pdf_info.path),
+                on_done=self._on_compress_done,
+                retry_callback=_run_compress_task,
+                retry_target_path=pdf_info.path,
+            )
+
         self._start_worker(
             compress_pdf,
-            target.path,
+            pdf_info.path,
             out_path,
             preset=preset,
+            password=pw,
             on_done=self._on_compress_done,
+            retry_callback=_run_compress_task,
+            retry_target_path=pdf_info.path,
         )
 
     def _on_compress_done(self, res: CompressResult) -> None:
@@ -648,9 +800,11 @@ class MainWindow(QMainWindow):
 
     def _on_run_to_images(self) -> None:
         target = self._active_pdf()
-        if not target:
+        if target is None or not self._ensure_pdf_unlocked(target):
             return
-        default_dir = str(Path(target.path).with_name(f"{Path(target.path).stem}_图片"))
+        pdf_info: PdfInfo = target
+        self._rebuild_file_list(select_row=self._file_list.currentRow())
+        default_dir = str(Path(pdf_info.path).with_name(f"{Path(pdf_info.path).stem}_图片"))
         out_dir = QFileDialog.getExistingDirectory(
             self,
             "选择图片导出文件夹",
@@ -661,14 +815,33 @@ class MainWindow(QMainWindow):
         fmt = self._cmb_img_fmt.currentData() or "png"
         dpi = self._spn_dpi.value()
         expr = self._txt_img_pages.text()
+        pw = self._get_password(pdf_info.path)
+
+        def _run_to_images_task() -> None:
+            self._start_worker(
+                pdf_to_images,
+                pdf_info.path,
+                out_dir,
+                fmt=fmt,
+                dpi=dpi,
+                page_expr=expr,
+                password=self._get_password(pdf_info.path),
+                on_done=lambda generated: self._on_to_images_done(out_dir, generated),
+                retry_callback=_run_to_images_task,
+                retry_target_path=pdf_info.path,
+            )
+
         self._start_worker(
             pdf_to_images,
-            target.path,
+            pdf_info.path,
             out_dir,
             fmt=fmt,
             dpi=dpi,
             page_expr=expr,
+            password=pw,
             on_done=lambda generated: self._on_to_images_done(out_dir, generated),
+            retry_callback=_run_to_images_task,
+            retry_target_path=pdf_info.path,
         )
 
     def _on_to_images_done(self, out_dir: str, generated: list[str]) -> None:
