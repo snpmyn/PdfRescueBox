@@ -2,39 +2,39 @@ from __future__ import annotations
 
 
 class AppTheme:
-    WINDOW_TITLE = "PDF 救急小盒子"
+    WINDOW_TITLE = "PDF 救急盒"
     WINDOW_MIN_SIZE = (800, 560)
     WINDOW_DEFAULT_SIZE = (900, 630)
 
-    # 高饱和明亮多巴胺底色与卡片层级（零紫色、暖阳奶油+珊瑚粉+青柠薄荷+活力橙）
-    BG_MAIN = "#FFF9EE"
-    BG_CARD = "#FFFFFF"
-    BG_DROP_ZONE = "#FFF0F5"
-    BG_DROP_ZONE_ACTIVE = "#FFE0EC"
-    BG_SUBTLE = "#FFF1D6"
-    BG_INPUT = "#FFFFFF"
+    # 工业厚重深岩底盘 + 饱满卡片层级
+    BG_MAIN = "#1B2028"
+    BG_CARD = "#262D38"
+    BG_DROP_ZONE = "#232B38"
+    BG_DROP_ZONE_ACTIVE = "#2E2744"
+    BG_SUBTLE = "#313A48"
+    BG_INPUT = "#1F252F"
 
-    # 精致圆润边框与高亮强调色
-    BORDER_LIGHT = "#FFD166"
-    BORDER_CARD = "#FFE5A3"
-    BORDER_ACCENT = "#FF4D8D"
-    BORDER_FOCUS = "#FF6B1A"
+    # 结构描边与高饱和多巴胺高亮线
+    BORDER_LIGHT = "#465266"
+    BORDER_CARD = "#3B4658"
+    BORDER_ACCENT = "#FF3B8B"
+    BORDER_FOCUS = "#00D2A0"
 
-    # 深暖棕与高对比文字层级
-    TEXT_PRIMARY = "#1F2937"
-    TEXT_SECONDARY = "#C2410C"
-    TEXT_MUTED = "#64748B"
+    # 高对比文字层级
+    TEXT_PRIMARY = "#F3F6FA"
+    TEXT_SECONDARY = "#FFB84D"
+    TEXT_MUTED = "#9AA7B8"
 
-    # 多巴胺主按钮与渐变色
-    PRIMARY_BTN = "#FF5A36"
-    PRIMARY_BTN_HOVER = "#FF3D1A"
-    PRIMARY_BTN_PRESSED = "#E02E0E"
-    ACCENT_CORAL = "#FF4D8D"
-    ACCENT_ORANGE = "#FF9F1C"
-    ACCENT_MINT = "#00C49A"
-    ACCENT_SKY = "#00A8E8"
+    # 多巴胺主按钮与多色渐变强调
+    PRIMARY_BTN = "#FF4757"
+    PRIMARY_BTN_HOVER = "#FF2E43"
+    PRIMARY_BTN_PRESSED = "#D61C2E"
+    ACCENT_CORAL = "#FF7A1A"
+    ACCENT_ORANGE = "#FF8C1A"
+    ACCENT_MINT = "#00D2A0"
+    ACCENT_SKY = "#00A8FF"
 
     # 状态色
-    SUCCESS_TEXT = "#059669"
-    WARNING_TEXT = "#D97706"
-    ERROR_TEXT = "#E11D48"
+    SUCCESS_TEXT = "#2EE59D"
+    WARNING_TEXT = "#FFB84D"
+    ERROR_TEXT = "#FF5C77"
