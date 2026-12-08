@@ -144,7 +144,7 @@ class _PopupOptionRow(QPushButton):
 
         if self._selected or hovered:
             painter.setBrush(QBrush(QColor("#EDE9FE" if self._selected else "#F5F3FF")))
-            painter.setPen(QPen.PenStyle.NoPen)
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(rect, 6.0, 6.0)
 
         font = self.font()
@@ -700,7 +700,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(AppTheme.WINDOW_TITLE)
 
         screen = QApplication.primaryScreen()
-        avail = screen.availableGeometry() if screen is not None else QRect(0, 0, 1440, 900)
+        avail = screen.availableGeometry()
         init_w = int(avail.width() * 2 / 3)
         init_h = int(avail.height() * 2 / 3)
 
@@ -929,10 +929,9 @@ class MainWindow(QMainWindow):
 
     def _on_tab_changed(self) -> None:
         current_tab = self._tabs.currentWidget()
-        if current_tab is not None:
-            for selector in current_tab.findChildren(PageRangeSelector):
-                selector.button_container.relayout()
-                selector.button_container.propagate_layout_update()
+        for selector in current_tab.findChildren(PageRangeSelector):
+            selector.button_container.relayout()
+            selector.button_container.propagate_layout_update()
         self._tabs.updateGeometry()
         central = self.centralWidget()
         if central is not None:
@@ -1076,8 +1075,7 @@ class MainWindow(QMainWindow):
         self._spn_dpi.setFixedSize(92, 32)
         self._spn_dpi.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
         line_edit = self._spn_dpi.lineEdit()
-        if line_edit is not None:
-            line_edit.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        line_edit.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         row.addWidget(self._spn_dpi)
 
         row.addStretch(1)
