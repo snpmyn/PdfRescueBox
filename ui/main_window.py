@@ -6,7 +6,15 @@ import sys
 from pathlib import Path
 from typing import Callable, Iterable, cast
 
-from PySide6.QtCore import QAbstractItemModel, QPoint, QRect, Qt
+from PySide6.QtCore import (
+    QAbstractItemModel,
+    QModelIndex,
+    QPersistentModelIndex,
+    QPoint,
+    QRect,
+    QSize,
+    Qt,
+)
 from PySide6.QtGui import (
     QBrush,
     QCloseEvent,
@@ -37,6 +45,9 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QStyle,
+    QStyleOptionViewItem,
+    QStyledItemDelegate,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -55,6 +66,89 @@ from core.pdf_service import (
 )
 from core.worker import PdfTaskWorker
 from ui.theme import AppTheme
+
+
+class _FileListItemDelegate(QStyledItemDelegate):
+    """控制首项上边距、末项下边距与相邻条目间距的列表项代理"""
+
+    def __init__(
+            self,
+            top_pad: int = 0,
+            bottom_pad: int = 0,
+            item_gap: int = 6,
+            parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._top_pad = top_pad
+        self._bottom_pad = bottom_pad
+        self._item_gap = item_gap
+
+    def _vertical_offsets(self, index: QModelIndex | QPersistentModelIndex) -> tuple[int, int]:
+        row = index.row()
+        model = index.model()
+        count = model.rowCount() if model else 0
+        top_off = self._top_pad if row == 0 else 0
+        bottom_off = 0
+        if count > 0 and row == count - 1:
+            bottom_off = self._bottom_pad
+        elif count > 1 and row < count - 1:
+            bottom_off = self._item_gap
+        return top_off, bottom_off
+
+    def sizeHint(
+            self,
+            option: QStyleOptionViewItem,
+            index: QModelIndex | QPersistentModelIndex,
+    ) -> QSize:
+        base = super().sizeHint(option, index)
+        top_off, bottom_off = self._vertical_offsets(index)
+        return QSize(base.width(), max(1, base.height() + top_off + bottom_off))
+
+    def paint(
+            self,
+            painter: QPainter,
+            option: QStyleOptionViewItem,
+            index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
+        top_off, bottom_off = self._vertical_offsets(index)
+        visual_rect = option.rect.adjusted(0, top_off, 0, -bottom_off)
+        if visual_rect.height() <= 0:
+            return
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        is_selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        is_hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+
+        if is_selected:
+            grad = QLinearGradient(visual_rect.left(), visual_rect.top(), visual_rect.right(), visual_rect.top())
+            grad.setColorAt(0.0, QColor("#7B2CBF"))
+            grad.setColorAt(0.55, QColor("#FF3B8B"))
+            grad.setColorAt(1.0, QColor("#FF7A1A"))
+            painter.setBrush(QBrush(grad))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(visual_rect, 9.0, 9.0)
+            text_color = QColor("#FFFFFF")
+            font = painter.font()
+            font.setBold(True)
+            painter.setFont(font)
+        else:
+            if is_hovered:
+                painter.setBrush(QBrush(QColor("#2E3848")))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.drawRoundedRect(visual_rect, 9.0, 9.0)
+            text_color = QColor(AppTheme.TEXT_PRIMARY)
+
+        text_rect = visual_rect.adjusted(14, 0, -14, 0)
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        painter.setPen(QPen(text_color))
+        painter.drawText(
+            text_rect,
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            text,
+        )
+        painter.restore()
 
 
 class PageNumberButton(QPushButton):
@@ -904,10 +998,14 @@ class MainWindow(QMainWindow):
         header_row.addWidget(self._btn_clear)
 
         self._file_list = QListWidget(self)
+        self._file_list.setItemDelegate(
+            _FileListItemDelegate(top_pad=0, bottom_pad=0, item_gap=6, parent=self._file_list)
+        )
         self._file_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._file_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
         self._file_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._file_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._file_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._file_list.setAutoScroll(False)
         self._file_list.currentRowChanged.connect(lambda _row: self._on_file_selection_changed())
         self._file_list.itemSelectionChanged.connect(self._on_file_selection_changed)
 
@@ -1329,7 +1427,7 @@ class MainWindow(QMainWindow):
                 color: {AppTheme.TEXT_PRIMARY};
                 border: 1.5px solid {AppTheme.BORDER_LIGHT};
                 border-radius: 12px;
-                padding: 4px;
+                padding: 6px;
                 font-size: 12px;
                 font-weight: 500;
                 outline: none;
@@ -1337,7 +1435,7 @@ class MainWindow(QMainWindow):
             QListWidget::item {{
                 padding: 6px 14px;
                 border-radius: 9px;
-                margin-bottom: 4px;
+                margin-bottom: 0px;
                 outline: none;
             }}
             QListWidget::item:focus {{
@@ -1425,6 +1523,10 @@ class MainWindow(QMainWindow):
     def _rebuild_file_list(self, select_row: int | None = None, select_last: bool = False) -> None:
         self._file_list.blockSignals(True)
         self._file_list.clear()
+        top_pad = 0
+        bottom_pad = 0
+        item_gap = 6
+        total_files = len(self._files)
         for idx, info in enumerate(self._files, start=1):
             if info.needs_password:
                 lock_tag = " [加密·待输密码]"
@@ -1437,6 +1539,12 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(text)
             item.setToolTip(info.path)
             self._file_list.addItem(item)
+            base_h = self._file_list.sizeHintForRow(idx - 1)
+            if base_h > 0:
+                extra = (top_pad if idx == 1 else 0) + (
+                    bottom_pad if idx == total_files else (item_gap if total_files > 1 else 0)
+                )
+                item.setSizeHint(QSize(item.sizeHint().width(), base_h + extra))
 
         if self._files:
             if select_last:
