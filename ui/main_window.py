@@ -16,6 +16,7 @@ from PySide6.QtGui import (
     QLinearGradient,
     QPainter,
     QPen,
+    QResizeEvent,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -143,7 +144,7 @@ class _PopupOptionRow(QPushButton):
 
         if self._selected or hovered:
             painter.setBrush(QBrush(QColor("#EDE9FE" if self._selected else "#F5F3FF")))
-            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setPen(QPen.PenStyle.NoPen)
             painter.drawRoundedRect(rect, 6.0, 6.0)
 
         font = self.font()
@@ -686,11 +687,25 @@ class DropZoneFrame(QFrame):
 
 
 class MainWindow(QMainWindow):
+    # 四边统一内边距 & 块间垂直间距 = 16px
+    # 底部进度框高度固定 = 88px
+    # 顶部“拖入+文件列表框”与中间“操作 Tab 框”按比例分配剩余高度（3 : 7）
+    PAD = 16
+    BOTTOM_HEIGHT = 88
+    TOP_RATIO = 3
+    TAB_RATIO = 6
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(AppTheme.WINDOW_TITLE)
-        self.setMinimumSize(*AppTheme.WINDOW_MIN_SIZE)
-        self.resize(*AppTheme.WINDOW_DEFAULT_SIZE)
+
+        screen = QApplication.primaryScreen()
+        avail = screen.availableGeometry() if screen is not None else QRect(0, 0, 1440, 900)
+        init_w = int(avail.width() * 2 / 3)
+        init_h = int(avail.height() * 2 / 3)
+
+        self.setMinimumSize(680, 460)
+        self.resize(init_w, init_h)
 
         self._files: list[PdfInfo] = []
         self._passwords: dict[str, str] = {}
@@ -703,6 +718,7 @@ class MainWindow(QMainWindow):
 
         self._init_ui()
         self._apply_base_styles()
+        self._apply_block_heights(init_h)
         self._sync_page_selectors_with_active_pdf(force=True)
         self._refresh_ui_state()
 
@@ -755,31 +771,61 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "无法解锁文件", str(exc))
                 return False
 
+    def _apply_block_heights(self, total_h: int) -> None:
+        pad = self.PAD
+        h3 = self.BOTTOM_HEIGHT
+        rem_h = max(180, total_h - 2 * pad - 2 * pad - h3)
+        ratio_total = self.TOP_RATIO + self.TAB_RATIO
+        h1 = round(rem_h * self.TOP_RATIO / ratio_total)
+        h2 = rem_h - h1
+
+        self._drop_zone.setFixedHeight(h1)
+        self._list_panel.setFixedHeight(h1)
+        self._tabs.setFixedHeight(h2)
+        self._bottom_frame.setFixedHeight(h3)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_bottom_frame"):
+            self._apply_block_heights(event.size().height())
+
     def _init_ui(self) -> None:
+        pad = self.PAD
+
         central = QWidget(self)
         self.setCentralWidget(central)
-        root_layout = QVBoxLayout(central)
-        root_layout.setContentsMargins(18, 18, 18, 18)
-        root_layout.setSpacing(12)
+        page_layout = QVBoxLayout(central)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(0)
 
+        purple_bg = QFrame(self)
+        purple_bg.setObjectName("purpleBg")
+        purple_bg.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        root_layout = QVBoxLayout(purple_bg)
+        root_layout.setContentsMargins(pad, pad, pad, pad)
+        root_layout.setSpacing(pad)
+
+        # 上方：拖入框 + 文件列表框（高度按比例 h1）
         top_layout = QHBoxLayout()
-        top_layout.setSpacing(14)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(pad)
 
-        drop_zone = DropZoneFrame(self._add_pdf_paths, self)
-        drop_layout = QVBoxLayout(drop_zone)
-        drop_layout.setContentsMargins(16, 16, 16, 16)
-        drop_layout.setSpacing(8)
+        self._drop_zone = DropZoneFrame(self._add_pdf_paths, self)
+        drop_layout = QVBoxLayout(self._drop_zone)
+        drop_layout.setContentsMargins(14, 10, 14, 10)
+        drop_layout.setSpacing(4)
 
         lbl_drop_title = QLabel("拖入 PDF 文件到这里")
         lbl_drop_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_drop_title.setStyleSheet(
-            f"font-size: 15px; font-weight: 700; color: {AppTheme.TEXT_PRIMARY};"
+            f"font-size: 14px; font-weight: 700; color: {AppTheme.TEXT_PRIMARY};"
         )
 
         lbl_drop_hint = QLabel("纯本地处理，不上传文件\n支持多选导入、加密解锁与合并顺序调整")
         lbl_drop_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_drop_hint.setStyleSheet(
-            f"font-size: 12px; color: {AppTheme.TEXT_MUTED}; line-height: 1.4;"
+            f"font-size: 11px; color: {AppTheme.TEXT_MUTED}; line-height: 1.3;"
         )
 
         btn_pick = QPushButton("选择 PDF 文件")
@@ -790,15 +836,15 @@ class MainWindow(QMainWindow):
         drop_layout.addStretch(1)
         drop_layout.addWidget(lbl_drop_title)
         drop_layout.addWidget(lbl_drop_hint)
-        drop_layout.addSpacing(6)
+        drop_layout.addSpacing(2)
         drop_layout.addWidget(btn_pick, alignment=Qt.AlignmentFlag.AlignCenter)
         drop_layout.addStretch(1)
 
-        list_panel = QFrame(self)
-        list_panel.setObjectName("card")
-        list_layout = QVBoxLayout(list_panel)
-        list_layout.setContentsMargins(14, 12, 14, 12)
-        list_layout.setSpacing(10)
+        self._list_panel = QFrame(self)
+        self._list_panel.setObjectName("card")
+        list_layout = QVBoxLayout(self._list_panel)
+        list_layout.setContentsMargins(14, 10, 14, 10)
+        list_layout.setSpacing(6)
 
         header_row = QHBoxLayout()
         self._lbl_file_summary = QLabel("已载入 0 份 PDF")
@@ -833,13 +879,13 @@ class MainWindow(QMainWindow):
         list_layout.addLayout(header_row)
         list_layout.addWidget(self._file_list)
 
-        top_layout.addWidget(drop_zone, stretch=3)
-        top_layout.addWidget(list_panel, stretch=5)
-        root_layout.addLayout(top_layout, stretch=3)
+        top_layout.addWidget(self._drop_zone, stretch=3)
+        top_layout.addWidget(self._list_panel, stretch=5)
+        root_layout.addLayout(top_layout)
 
+        # 中间：操作 Tab 框（高度按比例 h2）
         self._tabs = QTabWidget(self)
         self._tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._tabs.setFixedHeight(182)
         self._tabs.addTab(self._build_split_tab(), "拆分页面")
         self._tabs.addTab(self._build_merge_tab(), "合并 PDF")
         self._tabs.addTab(self._build_compress_tab(), "压小体积")
@@ -847,11 +893,13 @@ class MainWindow(QMainWindow):
         self._tabs.currentChanged.connect(lambda _idx: self._on_tab_changed())
         root_layout.addWidget(self._tabs)
 
-        bottom_frame = QFrame(self)
-        bottom_frame.setObjectName("card")
-        bottom_layout = QVBoxLayout(bottom_frame)
-        bottom_layout.setContentsMargins(14, 12, 14, 12)
-        bottom_layout.setSpacing(10)
+        # 最下方：进度框（高度固定 h3，贴底）
+        self._bottom_frame = QFrame(self)
+        self._bottom_frame.setObjectName("card")
+        self._bottom_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        bottom_layout = QVBoxLayout(self._bottom_frame)
+        bottom_layout.setContentsMargins(16, 12, 16, 12)
+        bottom_layout.setSpacing(6)
 
         self._progress = QProgressBar(self)
         self._progress.setRange(0, 100)
@@ -875,7 +923,9 @@ class MainWindow(QMainWindow):
 
         bottom_layout.addWidget(self._progress)
         bottom_layout.addLayout(status_row)
-        root_layout.addWidget(bottom_frame)
+        root_layout.addWidget(self._bottom_frame)
+
+        page_layout.addWidget(purple_bg)
 
     def _on_tab_changed(self) -> None:
         current_tab = self._tabs.currentWidget()
@@ -892,13 +942,14 @@ class MainWindow(QMainWindow):
 
     def _build_split_tab(self) -> QWidget:
         w = QWidget(self)
-        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 10, 16, 12)
-        layout.setSpacing(6)
+        layout.setContentsMargins(16, 14, 16, 16)
+        layout.setSpacing(8)
 
         self._split_page_selector = PageRangeSelector(self)
         layout.addWidget(self._split_page_selector)
+        layout.addStretch(1)
 
         btn_row = QHBoxLayout()
         btn_row.setContentsMargins(0, 0, 0, 0)
@@ -910,14 +961,13 @@ class MainWindow(QMainWindow):
         self._btn_run_split.clicked.connect(self._on_run_split)
         btn_row.addWidget(self._btn_run_split)
         layout.addLayout(btn_row)
-        layout.addStretch(1)
         return w
 
     def _build_merge_tab(self) -> QWidget:
         w = QWidget(self)
-        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(8)
 
         desc = QLabel("按上方文件列表的先后顺序，将多份 PDF 合并为一份新 PDF（可用“上移/下移”调整顺序）。")
@@ -945,9 +995,9 @@ class MainWindow(QMainWindow):
 
     def _build_compress_tab(self) -> QWidget:
         w = QWidget(self)
-        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(8)
 
         desc = QLabel("按实际渲染 DPI 压制超清内嵌图像并清理冗余对象。扫描件/多图 PDF 效果明显；纯文字 PDF 空间有限。")
@@ -989,13 +1039,14 @@ class MainWindow(QMainWindow):
 
     def _build_to_images_tab(self) -> QWidget:
         w = QWidget(self)
-        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 10, 16, 12)
-        layout.setSpacing(6)
+        layout.setContentsMargins(16, 14, 16, 16)
+        layout.setSpacing(8)
 
         self._img_page_selector = PageRangeSelector(self)
         layout.addWidget(self._img_page_selector)
+        layout.addStretch(1)
 
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
@@ -1039,7 +1090,6 @@ class MainWindow(QMainWindow):
         row.addWidget(self._btn_run_to_img)
 
         layout.addLayout(row)
-        layout.addStretch(1)
         return w
 
     def _apply_base_styles(self) -> None:
@@ -1050,6 +1100,13 @@ class MainWindow(QMainWindow):
                     x1:0, y1:0, x2:1, y2:1,
                     stop:0 {AppTheme.BG_MAIN}, stop:0.55 #F5F3FF, stop:1 #FFF5F8
                 );
+            }}
+            QFrame#purpleBg {{
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:1,
+                    stop:0 {AppTheme.BG_MAIN}, stop:0.55 #F5F3FF, stop:1 #FFF5F8
+                );
+                border: none;
             }}
             QFrame#card {{
                 background-color: {AppTheme.BG_CARD};
