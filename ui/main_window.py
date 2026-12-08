@@ -688,12 +688,11 @@ class DropZoneFrame(QFrame):
 
 class MainWindow(QMainWindow):
     # 四边统一内边距 & 块间垂直间距 = 16px
-    # 底部进度框高度固定 = 88px
+    # 底部进度框高度自适应，上下左右内边距统一为 14px
     # 顶部“拖入+文件列表框”与中间“操作 Tab 框”按比例分配剩余高度（3 : 7）
     PAD = 16
-    BOTTOM_HEIGHT = 88
     TOP_RATIO = 3
-    TAB_RATIO = 6
+    TAB_RATIO = 7
 
     def __init__(self) -> None:
         super().__init__()
@@ -773,7 +772,7 @@ class MainWindow(QMainWindow):
 
     def _apply_block_heights(self, total_h: int) -> None:
         pad = self.PAD
-        h3 = self.BOTTOM_HEIGHT
+        h3 = self._bottom_frame.sizeHint().height()
         rem_h = max(180, total_h - 2 * pad - 2 * pad - h3)
         ratio_total = self.TOP_RATIO + self.TAB_RATIO
         h1 = round(rem_h * self.TOP_RATIO / ratio_total)
@@ -782,7 +781,6 @@ class MainWindow(QMainWindow):
         self._drop_zone.setFixedHeight(h1)
         self._list_panel.setFixedHeight(h1)
         self._tabs.setFixedHeight(h2)
-        self._bottom_frame.setFixedHeight(h3)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -813,7 +811,7 @@ class MainWindow(QMainWindow):
 
         self._drop_zone = DropZoneFrame(self._add_pdf_paths, self)
         drop_layout = QVBoxLayout(self._drop_zone)
-        drop_layout.setContentsMargins(14, 10, 14, 10)
+        drop_layout.setContentsMargins(14, 14, 14, 14)
         drop_layout.setSpacing(4)
 
         lbl_drop_title = QLabel("拖入 PDF 文件到这里")
@@ -843,7 +841,7 @@ class MainWindow(QMainWindow):
         self._list_panel = QFrame(self)
         self._list_panel.setObjectName("card")
         list_layout = QVBoxLayout(self._list_panel)
-        list_layout.setContentsMargins(14, 10, 14, 10)
+        list_layout.setContentsMargins(14, 14, 14, 14)
         list_layout.setSpacing(6)
 
         header_row = QHBoxLayout()
@@ -893,12 +891,12 @@ class MainWindow(QMainWindow):
         self._tabs.currentChanged.connect(lambda _idx: self._on_tab_changed())
         root_layout.addWidget(self._tabs)
 
-        # 最下方：进度框（高度固定 h3，贴底）
+        # 最下方：进度框（高度自适应；上下左右内边距统一 14px，进度条靠上，按钮贴下，文本与按钮垂直居中）
         self._bottom_frame = QFrame(self)
         self._bottom_frame.setObjectName("card")
-        self._bottom_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._bottom_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bottom_layout = QVBoxLayout(self._bottom_frame)
-        bottom_layout.setContentsMargins(16, 12, 16, 12)
+        bottom_layout.setContentsMargins(14, 14, 14, 14)
         bottom_layout.setSpacing(6)
 
         self._progress = QProgressBar(self)
@@ -908,9 +906,13 @@ class MainWindow(QMainWindow):
         self._progress.setFixedHeight(20)
 
         status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(12)
+
         self._lbl_status = QLabel("就绪：请先载入 PDF 文件")
         self._lbl_status.setStyleSheet(f"font-size: 12px; font-weight: 500; color: {AppTheme.TEXT_SECONDARY};")
         self._lbl_status.setWordWrap(True)
+        self._lbl_status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         self._btn_open_out = QPushButton("打开输出位置")
         self._btn_open_out.setObjectName("secondaryAccentBtn")
@@ -918,10 +920,10 @@ class MainWindow(QMainWindow):
         self._btn_open_out.setEnabled(False)
         self._btn_open_out.clicked.connect(self._open_output_location)
 
-        status_row.addWidget(self._lbl_status, stretch=1)
-        status_row.addWidget(self._btn_open_out)
+        status_row.addWidget(self._lbl_status, stretch=1, alignment=Qt.AlignmentFlag.AlignVCenter)
+        status_row.addWidget(self._btn_open_out, alignment=Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignBottom)
 
-        bottom_layout.addWidget(self._progress)
+        bottom_layout.addWidget(self._progress, alignment=Qt.AlignmentFlag.AlignTop)
         bottom_layout.addLayout(status_row)
         root_layout.addWidget(self._bottom_frame)
 
