@@ -726,8 +726,8 @@ class DropZoneFrame(QFrame):
 
 class MainWindow(QMainWindow):
     PAD = 16
-    TOP_RATIO = 3
-    TAB_RATIO = 7
+    TOP_RATIO = 1
+    TAB_RATIO = 1
 
     def __init__(self) -> None:
         super().__init__()
@@ -905,6 +905,9 @@ class MainWindow(QMainWindow):
 
         self._file_list = QListWidget(self)
         self._file_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._file_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
+        self._file_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._file_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._file_list.currentRowChanged.connect(lambda _row: self._on_file_selection_changed())
         self._file_list.itemSelectionChanged.connect(self._on_file_selection_changed)
 
@@ -1334,7 +1337,7 @@ class MainWindow(QMainWindow):
             QListWidget::item {{
                 padding: 6px 14px;
                 border-radius: 9px;
-                margin-bottom: 2px;
+                margin-bottom: 4px;
                 outline: none;
             }}
             QListWidget::item:focus {{
