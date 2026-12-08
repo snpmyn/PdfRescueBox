@@ -64,7 +64,7 @@ class PageNumberButton(QPushButton):
         super().__init__(str(page), parent)
         self._anchor = False
         self.setCheckable(True)
-        self.setFixedSize(38, 30)
+        self.setFixedSize(28, 28)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def set_anchor(self, is_anchor: bool) -> None:
@@ -81,22 +81,22 @@ class PageNumberButton(QPushButton):
         rect = self.rect().adjusted(1, 1, -1, -1)
 
         if not self.isEnabled():
-            bg_brush = QBrush(QColor("#F8FAFC"))
-            border_color = QColor("#E2E8F0")
+            bg_brush = QBrush(QColor("#FFFDF7"))
+            border_color = QColor("#FFE5A3")
             border_w = 1.5
-            text_color = QColor("#CBD5E1")
+            text_color = QColor("#FDBA74")
         elif is_checked:
             grad = QLinearGradient(0, 0, rect.width(), rect.height())
-            grad.setColorAt(0.0, QColor("#DDD6FE"))
-            grad.setColorAt(1.0, QColor("#FBCFE8"))
+            grad.setColorAt(0.0, QColor("#FFE066"))
+            grad.setColorAt(1.0, QColor("#FF8FAB"))
             bg_brush = QBrush(grad)
-            border_color = QColor(AppTheme.ACCENT_ORANGE) if self._anchor else QColor(AppTheme.PRIMARY_BTN)
+            border_color = QColor(AppTheme.ACCENT_CORAL) if self._anchor else QColor(AppTheme.PRIMARY_BTN)
             border_w = 2.0 if self._anchor else 1.5
             text_color = QColor(AppTheme.TEXT_PRIMARY)
         else:
-            bg_brush = QBrush(QColor("#F5F3FF") if is_hovered else QColor("#FFFFFF"))
+            bg_brush = QBrush(QColor("#FFF4D6") if is_hovered else QColor("#FFFFFF"))
             border_color = (
-                QColor(AppTheme.ACCENT_ORANGE)
+                QColor(AppTheme.ACCENT_CORAL)
                 if self._anchor
                 else (QColor(AppTheme.BORDER_FOCUS) if is_hovered else QColor(AppTheme.BORDER_LIGHT))
             )
@@ -105,10 +105,10 @@ class PageNumberButton(QPushButton):
 
         painter.setBrush(bg_brush)
         painter.setPen(QPen(border_color, border_w))
-        painter.drawRoundedRect(rect, 8.0, 8.0)
+        painter.drawRoundedRect(rect, 7.0, 7.0)
 
         font = self.font()
-        font.setPointSize(12)
+        font.setPointSize(10)
         font.setBold(is_checked or self._anchor)
         painter.setFont(font)
         painter.setPen(QPen(text_color))
@@ -143,9 +143,9 @@ class _PopupOptionRow(QPushButton):
         hovered = self.underMouse()
 
         if self._selected or hovered:
-            painter.setBrush(QBrush(QColor("#EDE9FE" if self._selected else "#F5F3FF")))
+            painter.setBrush(QBrush(QColor("#FFE599" if self._selected else "#FFF2CC")))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRoundedRect(rect, 6.0, 6.0)
+            painter.drawRoundedRect(rect, 8.0, 8.0)
 
         font = self.font()
         font.setPixelSize(11)
@@ -190,7 +190,7 @@ class _PopupMenuPanel(QFrame):
         rect = self.rect().adjusted(1, 1, -1, -1)
         painter.setBrush(QBrush(QColor(AppTheme.BG_CARD)))
         painter.setPen(QPen(QColor(AppTheme.BORDER_LIGHT), 1.5))
-        painter.drawRoundedRect(rect, 8.0, 8.0)
+        painter.drawRoundedRect(rect, 10.0, 10.0)
         painter.end()
 
     def rebuild_items(self) -> None:
@@ -282,7 +282,7 @@ class CenteredComboBox(QComboBox):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         rect = self.rect().adjusted(1, 1, -1, -1)
-        bg_color = QColor("#F8FAFC") if not self.isEnabled() else QColor(AppTheme.BG_INPUT)
+        bg_color = QColor("#FFFDF7") if not self.isEnabled() else QColor(AppTheme.BG_INPUT)
         if self.isEnabled() and (self.hasFocus() or self.underMouse() or self._popup_panel.isVisible()):
             border_color = QColor(AppTheme.BORDER_FOCUS)
         else:
@@ -290,7 +290,7 @@ class CenteredComboBox(QComboBox):
 
         painter.setBrush(QBrush(bg_color))
         painter.setPen(QPen(border_color, 1.5))
-        painter.drawRoundedRect(rect, 8.0, 8.0)
+        painter.drawRoundedRect(rect, 10.0, 10.0)
 
         text = self.currentText()
         if not text:
@@ -298,7 +298,7 @@ class CenteredComboBox(QComboBox):
             return
 
         text_rect: QRect = self.rect().adjusted(8, 0, -8, 0)
-        text_color = QColor("#CBD5E1") if not self.isEnabled() else QColor(AppTheme.TEXT_PRIMARY)
+        text_color = QColor("#FDBA74") if not self.isEnabled() else QColor(AppTheme.TEXT_PRIMARY)
         font = self.font()
         font.setPixelSize(11)
         painter.setFont(font)
@@ -328,6 +328,8 @@ class FlowRowContainer(QWidget):
         self._widgets: list[QWidget] = []
         self._in_relayout = False
         self._computed_height = 0
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet("background-color: transparent; background: transparent;")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def sizeHint(self):
@@ -396,8 +398,8 @@ class FlowRowContainer(QWidget):
 
             for w in self._widgets:
                 hint = w.sizeHint()
-                w_width = max(34, hint.width())
-                w_height = max(28, hint.height())
+                w_width = max(24, hint.width())
+                w_height = max(24, hint.height())
                 if x > 0 and x + w_width > avail_w:
                     x = 0
                     y += row_h + self._v_spacing
@@ -425,6 +427,8 @@ class PageRangeSelector(QWidget):
         self._range_anchor: int | None = None
         self._range_mode = False
         self._page_buttons: dict[int, PageNumberButton] = {}
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet("background-color: transparent; background: transparent;")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         root = QVBoxLayout(self)
@@ -455,8 +459,9 @@ class PageRangeSelector(QWidget):
         self._btn_clear_pages.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_clear_pages.clicked.connect(self._clear_selection)
 
-        self._lbl_expr = QLabel("全部页面")
-        self._lbl_expr.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-size: 12px; font-weight: 600;")
+        self._lbl_expr = QLabel("默认全部页面")
+        self._lbl_expr.setStyleSheet(
+            f"color: {AppTheme.TEXT_PRIMARY}; font-size: 12px; font-weight: 600; background: transparent;")
         self._lbl_expr.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         toolbar.addWidget(self._btn_range_toggle)
@@ -474,9 +479,14 @@ class PageRangeSelector(QWidget):
         self._scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self._scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self._scroll_area.setFixedHeight(68)
+        self._scroll_area.setFixedHeight(64)
         self._scroll_area.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self._scroll_area.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._scroll_area.setStyleSheet(
+            "QScrollArea { background-color: transparent; background: transparent; border: none; }")
+        vp = self._scroll_area.viewport()
+        vp.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        vp.setStyleSheet("background-color: transparent; background: transparent;")
 
         self.button_container = FlowRowContainer(h_spacing=6, v_spacing=6, v_padding=2, parent=self._scroll_area)
         self._scroll_area.setWidget(self.button_container)
@@ -497,21 +507,26 @@ class PageRangeSelector(QWidget):
 
     def _refresh_expr_label(self) -> None:
         if self._total_pages <= 0:
-            self._lbl_expr.setText("全部页面")
-            self._lbl_expr.setStyleSheet(f"color: {AppTheme.TEXT_MUTED}; font-size: 12px; font-weight: 500;")
+            self._lbl_expr.setText("默认全部页面")
+            self._lbl_expr.setStyleSheet(
+                f"color: {AppTheme.TEXT_MUTED}; font-size: 12px; font-weight: 500; background: transparent;")
             return
         expr = self.text()
         if expr:
             self._lbl_expr.setText(expr)
-            self._lbl_expr.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-size: 12px; font-weight: 700;")
+            self._lbl_expr.setStyleSheet(
+                f"color: {AppTheme.TEXT_PRIMARY}; font-size: 12px; font-weight: 700; background: transparent;")
         else:
-            self._lbl_expr.setText("全部页面")
-            self._lbl_expr.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
+            self._lbl_expr.setText("默认全部页面")
+            self._lbl_expr.setStyleSheet(
+                f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 600; background: transparent;")
 
     def _on_range_mode_toggled(self, checked: bool) -> None:
         self._range_mode = bool(checked)
         self._range_anchor = None
+        self._selected_pages.clear()
         self._btn_range_toggle.setText("范围选择：开" if self._range_mode else "范围选择：关")
+        self._refresh_expr_label()
         self._refresh_buttons_visual()
         self._refresh_controls_enabled()
 
@@ -648,10 +663,10 @@ class DropZoneFrame(QFrame):
             DropZoneFrame {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:1,
-                    stop:0 {bg}, stop:1 #FFF9EB
+                    stop:0 {bg}, stop:1 #FFF3C4
                 );
                 border: 2px dashed {border_col};
-                border-radius: 14px;
+                border-radius: 18px;
             }}
             """
         )
@@ -687,9 +702,6 @@ class DropZoneFrame(QFrame):
 
 
 class MainWindow(QMainWindow):
-    # 四边统一内边距 & 块间垂直间距 = 16px
-    # 底部进度框高度自适应，上下左右内边距统一为 14px
-    # 顶部“拖入+文件列表框”与中间“操作 Tab 框”按比例分配剩余高度（3 : 7）
     PAD = 16
     TOP_RATIO = 3
     TAB_RATIO = 7
@@ -804,7 +816,6 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(pad, pad, pad, pad)
         root_layout.setSpacing(pad)
 
-        # 上方：拖入框 + 文件列表框（高度按比例 h1）
         top_layout = QHBoxLayout()
         top_layout.setContentsMargins(0, 0, 0, 0)
         top_layout.setSpacing(pad)
@@ -881,7 +892,6 @@ class MainWindow(QMainWindow):
         top_layout.addWidget(self._list_panel, stretch=5)
         root_layout.addLayout(top_layout)
 
-        # 中间：操作 Tab 框（高度按比例 h2）
         self._tabs = QTabWidget(self)
         self._tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._tabs.addTab(self._build_split_tab(), "拆分页面")
@@ -891,7 +901,6 @@ class MainWindow(QMainWindow):
         self._tabs.currentChanged.connect(lambda _idx: self._on_tab_changed())
         root_layout.addWidget(self._tabs)
 
-        # 最下方：进度框（高度自适应；上下左右内边距统一 14px，进度条靠上，按钮贴下，文本与按钮垂直居中）
         self._bottom_frame = QFrame(self)
         self._bottom_frame.setObjectName("card")
         self._bottom_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -943,6 +952,8 @@ class MainWindow(QMainWindow):
 
     def _build_split_tab(self) -> QWidget:
         w = QWidget(self)
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        w.setStyleSheet("background-color: transparent; background: transparent;")
         w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(w)
         layout.setContentsMargins(16, 14, 16, 16)
@@ -966,6 +977,8 @@ class MainWindow(QMainWindow):
 
     def _build_merge_tab(self) -> QWidget:
         w = QWidget(self)
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        w.setStyleSheet("background-color: transparent; background: transparent;")
         w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(w)
         layout.setContentsMargins(16, 16, 16, 16)
@@ -996,6 +1009,8 @@ class MainWindow(QMainWindow):
 
     def _build_compress_tab(self) -> QWidget:
         w = QWidget(self)
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        w.setStyleSheet("background-color: transparent; background: transparent;")
         w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(w)
         layout.setContentsMargins(16, 16, 16, 16)
@@ -1040,6 +1055,8 @@ class MainWindow(QMainWindow):
 
     def _build_to_images_tab(self) -> QWidget:
         w = QWidget(self)
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        w.setStyleSheet("background-color: transparent; background: transparent;")
         w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(w)
         layout.setContentsMargins(16, 14, 16, 16)
@@ -1098,27 +1115,27 @@ class MainWindow(QMainWindow):
             QMainWindow {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:1,
-                    stop:0 {AppTheme.BG_MAIN}, stop:0.55 #F5F3FF, stop:1 #FFF5F8
+                    stop:0 {AppTheme.BG_MAIN}, stop:0.5 {AppTheme.BG_SUBTLE}, stop:1 {AppTheme.BG_DROP_ZONE}
                 );
             }}
             QFrame#purpleBg {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:1,
-                    stop:0 {AppTheme.BG_MAIN}, stop:0.55 #F5F3FF, stop:1 #FFF5F8
+                    stop:0 {AppTheme.BG_MAIN}, stop:0.5 {AppTheme.BG_SUBTLE}, stop:1 {AppTheme.BG_DROP_ZONE}
                 );
                 border: none;
             }}
             QFrame#card {{
                 background-color: {AppTheme.BG_CARD};
                 border: 1.5px solid {AppTheme.BORDER_CARD};
-                border-radius: 14px;
+                border-radius: 18px;
             }}
             QTabWidget::pane {{
                 background-color: {AppTheme.BG_CARD};
                 border: 1.5px solid {AppTheme.BORDER_CARD};
-                border-top-right-radius: 14px;
-                border-bottom-left-radius: 14px;
-                border-bottom-right-radius: 14px;
+                border-top-right-radius: 18px;
+                border-bottom-left-radius: 18px;
+                border-bottom-right-radius: 18px;
                 top: -1px;
             }}
             QTabBar::tab {{
@@ -1126,8 +1143,8 @@ class MainWindow(QMainWindow):
                 color: {AppTheme.TEXT_SECONDARY};
                 border: 1.5px solid {AppTheme.BORDER_LIGHT};
                 border-bottom: none;
-                border-top-left-radius: 10px;
-                border-top-right-radius: 10px;
+                border-top-left-radius: 12px;
+                border-top-right-radius: 12px;
                 padding: 8px 18px;
                 margin-right: 4px;
                 font-size: 12px;
@@ -1142,43 +1159,43 @@ class MainWindow(QMainWindow):
                 border-color: transparent;
             }}
             QTabBar::tab:hover:!selected {{
-                background-color: #EDE9FE;
+                background-color: #FFE4A3;
                 color: {AppTheme.TEXT_PRIMARY};
             }}
             QPushButton {{
                 background-color: {AppTheme.BG_SUBTLE};
                 color: {AppTheme.TEXT_SECONDARY};
-                border: 1px solid {AppTheme.BORDER_LIGHT};
-                border-radius: 8px;
+                border: 1.5px solid {AppTheme.BORDER_LIGHT};
+                border-radius: 10px;
                 padding: 6px 13px;
                 font-size: 12px;
                 font-weight: 600;
             }}
             QPushButton:hover:!disabled {{
-                background-color: #E9D5FF;
+                background-color: #FFE082;
                 color: {AppTheme.TEXT_PRIMARY};
             }}
             QPushButton:disabled {{
-                background-color: #F8FAFC;
-                color: #CBD5E1;
-                border-color: #E2E8F0;
+                background-color: #FFFDF7;
+                color: #FDBA74;
+                border-color: #FFE5A3;
             }}
             QPushButton#pageToolBtn {{
                 padding: 3px 11px;
                 font-size: 11px;
                 font-weight: 600;
-                border-radius: 8px;
-                background-color: #FAF5FF;
+                border-radius: 10px;
+                background-color: #FFF8E1;
                 color: {AppTheme.TEXT_SECONDARY};
-                border: 1.5px solid {AppTheme.BORDER_ACCENT};
+                border: 1.5px solid {AppTheme.BORDER_LIGHT};
             }}
             QPushButton#pageToolBtn:hover:!disabled {{
-                background-color: #EDE9FE;
+                background-color: #FFE69C;
                 color: {AppTheme.TEXT_PRIMARY};
                 border: 1.5px solid {AppTheme.BORDER_FOCUS};
             }}
             QPushButton#pageToolBtn:checked {{
-                background-color: #FFF1F2;
+                background-color: #FFE4EC;
                 color: {AppTheme.ERROR_TEXT};
                 border: 1.5px solid {AppTheme.BORDER_ACCENT};
                 font-weight: 700;
@@ -1190,35 +1207,35 @@ class MainWindow(QMainWindow):
                 );
                 color: #FFFFFF;
                 border: none;
-                border-radius: 9px;
+                border-radius: 12px;
                 font-weight: 700;
                 padding: 7px 16px;
             }}
             QPushButton#primaryBtn:hover:!disabled {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:0,
-                    stop:0 {AppTheme.PRIMARY_BTN_HOVER}, stop:1 #F43F5E
+                    stop:0 {AppTheme.PRIMARY_BTN_HOVER}, stop:1 #FF2E79
                 );
             }}
             QPushButton#primaryBtn:pressed:!disabled {{
                 background: {AppTheme.PRIMARY_BTN_PRESSED};
             }}
             QPushButton#secondaryAccentBtn {{
-                background-color: #ECFDF5;
+                background-color: #E6FCF5;
                 color: {AppTheme.SUCCESS_TEXT};
-                border: 1px solid #A7F3D0;
-                border-radius: 8px;
+                border: 1.5px solid #63E6BE;
+                border-radius: 10px;
                 font-weight: 600;
                 padding: 6px 14px;
             }}
             QPushButton#secondaryAccentBtn:hover:!disabled {{
-                background-color: #D1FAE5;
+                background-color: #C3FAE8;
             }}
             QLineEdit, QSpinBox {{
                 background-color: {AppTheme.BG_INPUT};
                 color: {AppTheme.TEXT_PRIMARY};
                 border: 1.5px solid {AppTheme.BORDER_LIGHT};
-                border-radius: 8px;
+                border-radius: 10px;
                 padding: 4px 10px;
                 font-size: 12px;
                 font-weight: 500;
@@ -1261,32 +1278,32 @@ class MainWindow(QMainWindow):
                 border: none;
             }}
             QListWidget {{
-                background-color: #FDFBFF;
+                background-color: #FFFDF8;
                 color: {AppTheme.TEXT_PRIMARY};
                 border: 1.5px solid {AppTheme.BORDER_CARD};
-                border-radius: 10px;
+                border-radius: 12px;
                 padding: 4px;
                 font-size: 12px;
             }}
             QListWidget::item {{
                 padding: 6px 10px;
-                border-radius: 7px;
+                border-radius: 9px;
                 margin-bottom: 2px;
             }}
             QListWidget::item:selected {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #EDE9FE, stop:1 #FCE7F3
+                    stop:0 #FFE066, stop:1 #FFC2D1
                 );
                 color: {AppTheme.TEXT_PRIMARY};
                 font-weight: 600;
             }}
             QListWidget::item:hover:!selected {{
-                background-color: #F5F3FF;
+                background-color: #FFF4D6;
             }}
             QProgressBar {{
-                background-color: #F3E8FF;
-                border: 1px solid {AppTheme.BORDER_LIGHT};
+                background-color: #FFF1D6;
+                border: 1.5px solid {AppTheme.BORDER_LIGHT};
                 border-radius: 10px;
                 text-align: center;
                 color: {AppTheme.TEXT_PRIMARY};
@@ -1296,11 +1313,11 @@ class MainWindow(QMainWindow):
             QProgressBar::chunk {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:0,
-                    stop:0 {AppTheme.PRIMARY_BTN},
-                    stop:0.55 {AppTheme.ACCENT_CORAL},
-                    stop:1 {AppTheme.ACCENT_ORANGE}
+                    stop:0 {AppTheme.ACCENT_ORANGE},
+                    stop:0.5 {AppTheme.ACCENT_CORAL},
+                    stop:1 {AppTheme.ACCENT_MINT}
                 );
-                border-radius: 9px;
+                border-radius: 8px;
             }}
             """
         )
