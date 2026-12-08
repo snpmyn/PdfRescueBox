@@ -123,19 +123,19 @@ class _FileListItemDelegate(QStyledItemDelegate):
 
         if is_selected:
             grad = QLinearGradient(visual_rect.left(), visual_rect.top(), visual_rect.right(), visual_rect.top())
-            grad.setColorAt(0.0, QColor("#7B2CBF"))
-            grad.setColorAt(0.55, QColor("#FF3B8B"))
-            grad.setColorAt(1.0, QColor("#FF7A1A"))
+            grad.setColorAt(0.0, QColor("#53227A"))
+            grad.setColorAt(0.55, QColor("#B8255E"))
+            grad.setColorAt(1.0, QColor("#C45614"))
             painter.setBrush(QBrush(grad))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(visual_rect, 9.0, 9.0)
-            text_color = QColor("#FFFFFF")
+            text_color = QColor("#ECEFF4")
             font = painter.font()
             font.setBold(True)
             painter.setFont(font)
         else:
             if is_hovered:
-                painter.setBrush(QBrush(QColor("#2E3848")))
+                painter.setBrush(QBrush(QColor("#242B37")))
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.drawRoundedRect(visual_rect, 9.0, 9.0)
             text_color = QColor(AppTheme.TEXT_PRIMARY)
@@ -175,24 +175,24 @@ class PageNumberButton(QPushButton):
         rect = self.rect().adjusted(1, 1, -1, -1)
 
         if not self.isEnabled():
-            bg_brush = QBrush(QColor("#222832"))
-            border_color = QColor("#343E4E")
+            bg_brush = QBrush(QColor("#191E26"))
+            border_color = QColor("#28303D")
             border_w = 1.5
-            text_color = QColor("#5C697D")
+            text_color = QColor("#4C5768")
         elif is_checked:
             grad = QLinearGradient(0, 0, rect.width(), rect.height())
-            grad.setColorAt(0.0, QColor("#00D2A0"))
-            grad.setColorAt(1.0, QColor("#00A8FF"))
+            grad.setColorAt(0.0, QColor("#009B7A"))
+            grad.setColorAt(1.0, QColor("#186FA8"))
             bg_brush = QBrush(grad)
-            border_color = QColor("#FF4785") if self._anchor else QColor("#6EF7D6")
+            border_color = QColor("#C92B63") if self._anchor else QColor("#38B89B")
             border_w = 2.0 if self._anchor else 1.5
-            text_color = QColor("#0F1722")
+            text_color = QColor("#EBF2F7")
         else:
-            bg_brush = QBrush(QColor("#3A465A") if is_hovered else QColor("#2A3240"))
+            bg_brush = QBrush(QColor("#2E3746") if is_hovered else QColor("#212834"))
             border_color = (
-                QColor("#FF4785")
+                QColor("#C92B63")
                 if self._anchor
-                else (QColor("#00D2A0") if is_hovered else QColor(AppTheme.BORDER_LIGHT))
+                else (QColor(AppTheme.BORDER_FOCUS) if is_hovered else QColor(AppTheme.BORDER_LIGHT))
             )
             border_w = 2.0 if self._anchor else 1.5
             text_color = QColor(AppTheme.TEXT_PRIMARY)
@@ -238,14 +238,14 @@ class _PopupOptionRow(QPushButton):
 
         if self._selected:
             grad = QLinearGradient(0, 0, rect.width(), 0)
-            grad.setColorAt(0.0, QColor("#00C49A"))
-            grad.setColorAt(1.0, QColor("#0099FF"))
+            grad.setColorAt(0.0, QColor("#009474"))
+            grad.setColorAt(1.0, QColor("#17699E"))
             painter.setBrush(QBrush(grad))
-            painter.setPen(QPen(QColor("#6EF7D6"), 1.0))
+            painter.setPen(QPen(QColor("#36B397"), 1.0))
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 8.0, 8.0)
-            text_color = QColor("#0E1520")
+            text_color = QColor("#EBF2F7")
         elif hovered:
-            painter.setBrush(QBrush(QColor("#394559")))
+            painter.setBrush(QBrush(QColor("#2D3645")))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 8.0, 8.0)
             text_color = QColor(AppTheme.TEXT_PRIMARY)
@@ -387,7 +387,7 @@ class CenteredComboBox(QComboBox):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         rect = self.rect().adjusted(1, 1, -1, -1)
-        bg_color = QColor("#222832") if not self.isEnabled() else QColor(AppTheme.BG_INPUT)
+        bg_color = QColor("#191E26") if not self.isEnabled() else QColor(AppTheme.BG_INPUT)
         if self.isEnabled() and (self.hasFocus() or self.underMouse() or self._popup_panel.isVisible()):
             border_color = QColor(AppTheme.BORDER_FOCUS)
         else:
@@ -403,7 +403,7 @@ class CenteredComboBox(QComboBox):
             return
 
         text_rect: QRect = self.rect().adjusted(8, 0, -8, 0)
-        text_color = QColor("#5C697D") if not self.isEnabled() else QColor(AppTheme.TEXT_PRIMARY)
+        text_color = QColor("#4C5768") if not self.isEnabled() else QColor(AppTheme.TEXT_PRIMARY)
         font = self.font()
         font.setPixelSize(11)
         painter.setFont(font)
@@ -767,11 +767,11 @@ class DropZoneFrame(QFrame):
     def _apply_style(self, active: bool) -> None:
         self._active = active
         if active:
-            grad_css = f"stop:0 {AppTheme.BG_DROP_ZONE_ACTIVE}, stop:0.55 #243949, stop:1 #1E3D3B"
+            grad_css = f"stop:0 {AppTheme.BG_DROP_ZONE_ACTIVE}, stop:0.55 #1B2D3B, stop:1 #15312E"
             border_col = AppTheme.BORDER_FOCUS
             border_w = 2.5
         else:
-            grad_css = f"stop:0 {AppTheme.BG_DROP_ZONE}, stop:0.65 #292E3D, stop:1 #2A2538"
+            grad_css = f"stop:0 {AppTheme.BG_DROP_ZONE}, stop:0.65 #1E2430, stop:1 #241D2E"
             border_col = AppTheme.BORDER_LIGHT
             border_w = 2.0
 
@@ -1249,13 +1249,13 @@ class MainWindow(QMainWindow):
             QMainWindow {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:1,
-                    stop:0 {AppTheme.BG_MAIN}, stop:0.55 #202733, stop:1 #181D26
+                    stop:0 {AppTheme.BG_MAIN}, stop:0.55 #181D26, stop:1 #11151B
                 );
             }}
             QFrame#purpleBg {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:1,
-                    stop:0 {AppTheme.BG_MAIN}, stop:0.55 #202733, stop:1 #181D26
+                    stop:0 {AppTheme.BG_MAIN}, stop:0.55 #181D26, stop:1 #11151B
                 );
                 border: none;
             }}
@@ -1287,14 +1287,14 @@ class MainWindow(QMainWindow):
             QTabBar::tab:selected {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #7B2CBF, stop:0.55 #FF3B8B, stop:1 #FF7A1A
+                    stop:0 #53227A, stop:0.55 #B8255E, stop:1 #C45614
                 );
-                color: #FFFFFF;
-                border: 2px solid #FF4D94;
+                color: #ECEFF4;
+                border: 2px solid #C92B63;
                 border-bottom: none;
             }}
             QTabBar::tab:hover:!selected {{
-                background-color: #3C475A;
+                background-color: #2E3746;
                 color: {AppTheme.TEXT_PRIMARY};
                 border-color: {AppTheme.ACCENT_SKY};
             }}
@@ -1308,39 +1308,39 @@ class MainWindow(QMainWindow):
                 font-weight: 600;
             }}
             QPushButton:hover:!disabled {{
-                background-color: #3F4B5E;
+                background-color: #313B4B;
                 color: {AppTheme.TEXT_PRIMARY};
                 border-color: {AppTheme.ACCENT_SKY};
             }}
             QPushButton:pressed:!disabled {{
-                background-color: #27303E;
+                background-color: #1D232D;
             }}
             QPushButton:disabled {{
-                background-color: #222832;
-                color: #5C697D;
-                border-color: #343E4E;
+                background-color: #191E26;
+                color: #4C5768;
+                border-color: #28303D;
             }}
             QPushButton#pageToolBtn {{
                 padding: 3px 11px;
                 font-size: 11px;
                 font-weight: 600;
                 border-radius: 10px;
-                background-color: #2D3646;
+                background-color: #232A36;
                 color: {AppTheme.TEXT_PRIMARY};
                 border: 1.5px solid {AppTheme.BORDER_LIGHT};
             }}
             QPushButton#pageToolBtn:hover:!disabled {{
-                background-color: #3A465A;
+                background-color: #2E3746;
                 color: {AppTheme.TEXT_PRIMARY};
                 border: 1.5px solid {AppTheme.BORDER_FOCUS};
             }}
             QPushButton#pageToolBtn:checked {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #00D2A0, stop:1 #00A8FF
+                    stop:0 #009B7A, stop:1 #186FA8
                 );
-                color: #0E1520;
-                border: 1.5px solid #6EF7D6;
+                color: #EBF2F7;
+                border: 1.5px solid #38B89B;
                 font-weight: 700;
             }}
             QPushButton#primaryBtn {{
@@ -1348,8 +1348,8 @@ class MainWindow(QMainWindow):
                     x1:0, y1:0, x2:1, y2:0,
                     stop:0 {AppTheme.PRIMARY_BTN}, stop:1 {AppTheme.ACCENT_CORAL}
                 );
-                color: #FFFFFF;
-                border: 1.5px solid #FF7A59;
+                color: #ECEFF4;
+                border: 1.5px solid #D95B38;
                 border-radius: 12px;
                 font-weight: 700;
                 padding: 7px 16px;
@@ -1357,15 +1357,15 @@ class MainWindow(QMainWindow):
             QPushButton#primaryBtn:hover:!disabled {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:0,
-                    stop:0 {AppTheme.PRIMARY_BTN_HOVER}, stop:1 #FF922B
+                    stop:0 {AppTheme.PRIMARY_BTN_HOVER}, stop:1 {AppTheme.ACCENT_ORANGE}
                 );
-                border-color: #FFA94D;
+                border-color: #E07A38;
             }}
             QPushButton#primaryBtn:pressed:!disabled {{
                 background: {AppTheme.PRIMARY_BTN_PRESSED};
             }}
             QPushButton#secondaryAccentBtn {{
-                background-color: #163832;
+                background-color: #122B26;
                 color: {AppTheme.SUCCESS_TEXT};
                 border: 1.5px solid {AppTheme.ACCENT_MINT};
                 border-radius: 10px;
@@ -1373,8 +1373,8 @@ class MainWindow(QMainWindow):
                 padding: 6px 14px;
             }}
             QPushButton#secondaryAccentBtn:hover:!disabled {{
-                background-color: #1D4B43;
-                border-color: #5CF2C7;
+                background-color: #183B34;
+                border-color: #38B89B;
             }}
             QLineEdit, QSpinBox {{
                 background-color: {AppTheme.BG_INPUT};
@@ -1444,17 +1444,17 @@ class MainWindow(QMainWindow):
             QListWidget::item:selected {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #7B2CBF, stop:0.55 #FF3B8B, stop:1 #FF7A1A
+                    stop:0 #53227A, stop:0.55 #B8255E, stop:1 #C45614
                 );
-                color: #FFFFFF;
+                color: #ECEFF4;
                 font-weight: 700;
                 outline: none;
             }}
             QListWidget::item:hover:!selected {{
-                background-color: #2E3848;
+                background-color: #242B37;
             }}
             QProgressBar {{
-                background-color: #1A1F28;
+                background-color: #14181F;
                 border: 1.5px solid {AppTheme.BORDER_LIGHT};
                 border-radius: 10px;
                 text-align: center;
