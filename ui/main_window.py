@@ -347,7 +347,7 @@ class FlowRowContainer(QWidget):
             w.setParent(None)
             w.deleteLater()
         self._widgets.clear()
-        self._relayout()
+        self.relayout()
 
     def set_widgets(self, widgets: Iterable[QWidget]) -> None:
         for w in self._widgets:
@@ -357,13 +357,13 @@ class FlowRowContainer(QWidget):
         for w in self._widgets:
             w.setParent(self)
             w.show()
-        self._relayout()
+        self.relayout()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._relayout()
+        self.relayout()
 
-    def _propagate_layout_update(self) -> None:
+    def propagate_layout_update(self) -> None:
         self.updateGeometry()
         cur: QWidget | None = self.parentWidget()
         while cur is not None:
@@ -373,7 +373,7 @@ class FlowRowContainer(QWidget):
             cur.updateGeometry()
             cur = cur.parentWidget()
 
-    def _relayout(self) -> None:
+    def relayout(self) -> None:
         if self._in_relayout:
             return
         self._in_relayout = True
@@ -383,7 +383,7 @@ class FlowRowContainer(QWidget):
                 self._computed_height = 0
                 self.setFixedHeight(0)
                 if old_h != 0:
-                    self._propagate_layout_update()
+                    self.propagate_layout_update()
                 return
 
             parent_widget = self.parentWidget()
@@ -412,7 +412,7 @@ class FlowRowContainer(QWidget):
             if self._computed_height != total_h or self.height() != total_h:
                 self._computed_height = total_h
                 self.setFixedHeight(total_h)
-                self._propagate_layout_update()
+                self.propagate_layout_update()
         finally:
             self._in_relayout = False
 
@@ -467,9 +467,9 @@ class PageRangeSelector(QWidget):
         toolbar.addWidget(self._lbl_hint, stretch=1)
         root.addLayout(toolbar)
 
-        self._btn_container = FlowRowContainer(h_spacing=6, v_spacing=6, v_padding=2, parent=self)
-        self._btn_container.setVisible(False)
-        root.addWidget(self._btn_container)
+        self.button_container = FlowRowContainer(h_spacing=6, v_spacing=6, v_padding=2, parent=self)
+        self.button_container.setVisible(False)
+        root.addWidget(self.button_container)
 
         input_row = QHBoxLayout()
         input_row.setSpacing(10)
@@ -517,8 +517,8 @@ class PageRangeSelector(QWidget):
             self._syncing = False
 
         if safe_total <= 0:
-            self._btn_container.clear_widgets()
-            self._btn_container.setVisible(False)
+            self.button_container.clear_widgets()
+            self.button_container.setVisible(False)
             self._lbl_hint.setText("未载入 PDF（加密文件请先解锁）")
         elif safe_total <= MAX_PAGE_BUTTONS:
             buttons: list[QPushButton] = []
@@ -527,17 +527,17 @@ class PageRangeSelector(QWidget):
                 btn.clicked.connect(lambda _checked=False, page=p: self._on_page_button_clicked(page))
                 self._page_buttons[p] = btn
                 buttons.append(btn)
-            self._btn_container.setVisible(True)
-            self._btn_container.set_widgets(buttons)
+            self.button_container.setVisible(True)
+            self.button_container.set_widgets(buttons)
             self._lbl_hint.setText(self._default_hint_text())
         else:
-            self._btn_container.clear_widgets()
-            self._btn_container.setVisible(False)
+            self.button_container.clear_widgets()
+            self.button_container.setVisible(False)
             self._lbl_hint.setText(f"共 {safe_total} 页（页数较多已折叠按键），请直接在下方输入页码范围")
 
         self._refresh_buttons_visual()
         self._refresh_controls_enabled()
-        self._btn_container._propagate_layout_update()
+        self.button_container.propagate_layout_update()
 
     def set_controls_enabled(self, enabled: bool) -> None:
         has_btn_grid = 0 < self._total_pages <= MAX_PAGE_BUTTONS
@@ -961,11 +961,14 @@ class MainWindow(QMainWindow):
         current_tab = self._tabs.currentWidget()
         if current_tab is not None:
             for selector in current_tab.findChildren(PageRangeSelector):
-                selector._btn_container._relayout()
-                selector._btn_container._propagate_layout_update()
+                selector.button_container.relayout()
+                selector.button_container.propagate_layout_update()
         self._tabs.updateGeometry()
-        if self.centralWidget() is not None and self.centralWidget().layout() is not None:
-            self.centralWidget().layout().invalidate()
+        central = self.centralWidget()
+        if central is not None:
+            central_layout = central.layout()
+            if central_layout is not None:
+                central_layout.invalidate()
 
     def _build_split_tab(self) -> QWidget:
         w = QWidget(self)
