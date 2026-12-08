@@ -1110,7 +1110,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(8)
 
-        desc = QLabel("按上方文件列表的先后顺序，将多份 PDF 合并为一份新 PDF（可用“上移/下移”调整顺序）。")
+        desc = QLabel("按上方文件列表的先后顺序 · 将多份 PDF 合并为一份新 PDF · 可用 上移 / 下移 调整顺序")
         desc.setStyleSheet(
             f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500; background: transparent;"
         )
@@ -1146,7 +1146,8 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(8)
 
-        desc = QLabel("按实际渲染 DPI 压制超清内嵌图像并清理冗余对象。扫描件/多图 PDF 效果明显；纯文字 PDF 空间有限。")
+        desc = QLabel(
+            "按实际渲染 DPI 压制超清内嵌图像并清理冗余对象 · 扫描件 / 多图 PDF 效果明显 · 纯文字 PDF 空间有限")
         desc.setStyleSheet(
             f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500; background: transparent;"
         )
@@ -1204,7 +1205,7 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
 
-        lbl_f = QLabel("格式：")
+        lbl_f = QLabel("格式")
         lbl_f.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         lbl_f.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500; background: transparent;")
         row.addWidget(lbl_f)
@@ -1216,7 +1217,7 @@ class MainWindow(QMainWindow):
         self._cmb_img_fmt.setCursor(Qt.CursorShape.PointingHandCursor)
         row.addWidget(self._cmb_img_fmt)
 
-        lbl_d = QLabel("清晰度 (DPI)：")
+        lbl_d = QLabel("清晰度 DPI")
         lbl_d.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         lbl_d.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500; background: transparent;")
         row.addWidget(lbl_d)
