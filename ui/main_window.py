@@ -7,8 +7,17 @@ import sys
 from pathlib import Path
 from typing import Callable, Iterable, cast
 
-from PySide6.QtCore import QRect, Qt, QAbstractItemModel
-from PySide6.QtGui import QBrush, QCloseEvent, QColor, QDragEnterEvent, QDropEvent, QPainter, QPen
+from PySide6.QtCore import QAbstractItemModel, QPoint, QRect, Qt
+from PySide6.QtGui import (
+    QBrush,
+    QCloseEvent,
+    QColor,
+    QDragEnterEvent,
+    QDropEvent,
+    QLinearGradient,
+    QPainter,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -25,7 +34,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QTabWidget,
@@ -51,21 +59,208 @@ from ui.theme import AppTheme
 MAX_PAGE_BUTTONS = 24
 
 
+class PageNumberButton(QPushButton):
+    """页码按钮：选中/反选与悬停均在 paintEvent 中即时绘制，反选无需移开光标"""
+
+    def __init__(self, page: int, parent: QWidget | None = None) -> None:
+        super().__init__(str(page), parent)
+        self._anchor = False
+        self.setCheckable(True)
+        self.setFixedSize(38, 30)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_anchor(self, is_anchor: bool) -> None:
+        if self._anchor != is_anchor:
+            self._anchor = is_anchor
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        is_checked = self.isChecked()
+        is_hovered = self.isEnabled() and self.underMouse()
+        rect = self.rect().adjusted(1, 1, -1, -1)
+
+        if not self.isEnabled():
+            bg_brush = QBrush(QColor("#F8FAFC"))
+            border_color = QColor("#E2E8F0")
+            border_w = 1.5
+            text_color = QColor("#CBD5E1")
+        elif is_checked:
+            grad = QLinearGradient(0, 0, rect.width(), rect.height())
+            grad.setColorAt(0.0, QColor("#DDD6FE"))
+            grad.setColorAt(1.0, QColor("#FBCFE8"))
+            bg_brush = QBrush(grad)
+            border_color = QColor(AppTheme.ACCENT_ORANGE) if self._anchor else QColor(AppTheme.PRIMARY_BTN)
+            border_w = 2.0 if self._anchor else 1.5
+            text_color = QColor(AppTheme.TEXT_PRIMARY)
+        else:
+            bg_brush = QBrush(QColor("#F5F3FF") if is_hovered else QColor("#FFFFFF"))
+            border_color = (
+                QColor(AppTheme.ACCENT_ORANGE)
+                if self._anchor
+                else (QColor(AppTheme.BORDER_FOCUS) if is_hovered else QColor(AppTheme.BORDER_LIGHT))
+            )
+            border_w = 2.0 if self._anchor else 1.5
+            text_color = QColor(AppTheme.TEXT_PRIMARY)
+
+        painter.setBrush(bg_brush)
+        painter.setPen(QPen(border_color, border_w))
+        painter.drawRoundedRect(rect, 8.0, 8.0)
+
+        font = self.font()
+        font.setPointSize(12)
+        font.setBold(is_checked or self._anchor)
+        painter.setFont(font)
+        painter.setPen(QPen(text_color))
+        painter.drawText(
+            rect,
+            int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+            self.text(),
+        )
+        painter.end()
+
+
+class _PopupOptionRow(QPushButton):
+    """下拉框单行条目"""
+
+    def __init__(self, text: str, row_h: int = 24, parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self._selected = False
+        self.setFixedHeight(row_h)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def set_selected_state(self, selected: bool) -> None:
+        if self._selected != selected:
+            self._selected = selected
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = self.rect()
+        hovered = self.underMouse()
+
+        if self._selected or hovered:
+            painter.setBrush(QBrush(QColor("#EDE9FE" if self._selected else "#F5F3FF")))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(rect, 6.0, 6.0)
+
+        font = self.font()
+        font.setPixelSize(11)
+        font.setBold(self._selected)
+        painter.setFont(font)
+        painter.setPen(QPen(QColor(AppTheme.TEXT_PRIMARY)))
+        painter.drawText(
+            rect.adjusted(6, 0, -6, 0),
+            int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+            self.text(),
+        )
+        painter.end()
+
+
+class _PopupMenuPanel(QFrame):
+    """独立下拉弹出面板：上下左右四边内边距一致（pad），相邻条目间距固定（gap）"""
+
+    def __init__(
+            self,
+            combo: QComboBox,
+            pad: int = 8,
+            gap: int = 6,
+            row_h: int = 24,
+    ) -> None:
+        super().__init__(
+            None,
+            Qt.WindowType.Popup
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint,
+        )
+        self._combo = combo
+        self._pad = pad
+        self._gap = gap
+        self._row_h = row_h
+        self._buttons: list[_PopupOptionRow] = []
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        painter.setBrush(QBrush(QColor(AppTheme.BG_CARD)))
+        painter.setPen(QPen(QColor(AppTheme.BORDER_LIGHT), 1.5))
+        painter.drawRoundedRect(rect, 8.0, 8.0)
+        painter.end()
+
+    def rebuild_items(self) -> None:
+        for btn in self._buttons:
+            btn.setParent(None)
+            btn.deleteLater()
+        self._buttons.clear()
+
+        count = self._combo.count()
+        inset = 1 + self._pad
+        if count <= 0:
+            self.setFixedSize(max(80, self._combo.width()), inset * 2)
+            return
+
+        current_idx = self._combo.currentIndex()
+        fm = self.fontMetrics()
+        max_text_w = max([fm.horizontalAdvance(self._combo.itemText(i)) for i in range(count)] or [0])
+
+        inner_w = max(self._combo.width() - inset * 2, max_text_w + 28)
+        total_w = inner_w + inset * 2
+        total_h = inset * 2 + count * self._row_h + (count - 1) * self._gap
+
+        self.setFixedSize(total_w, total_h)
+
+        for idx in range(count):
+            y = inset + idx * (self._row_h + self._gap)
+            btn = _PopupOptionRow(self._combo.itemText(idx), row_h=self._row_h, parent=self)
+            btn.setGeometry(inset, y, inner_w, self._row_h)
+            btn.set_selected_state(idx == current_idx)
+            btn.clicked.connect(lambda _checked=False, row=idx: self._select_row(row))
+            btn.show()
+            self._buttons.append(btn)
+
+    def popup_at_combo(self) -> None:
+        self.rebuild_items()
+        bottom_left: QPoint = self._combo.mapToGlobal(QPoint(0, self._combo.height()))
+        self.move(bottom_left.x(), bottom_left.y() + 2)
+        self.show()
+        self.raise_()
+
+    def _select_row(self, row: int) -> None:
+        self._combo.setCurrentIndex(row)
+        self.hide()
+
+
 class CenteredComboBox(QComboBox):
-    """当前选中文本与下拉项均严格水平 + 垂直居中的 QComboBox"""
+    """当前选中文本与下拉项均严格水平 + 垂直居中，弹出框四边内边距一致，条目间距固定"""
+
+    POPUP_PAD = 8
+    ITEM_GAP = 6
+    ITEM_H = 24
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFixedHeight(32)
-        view = self.view()
-        if view is not None:
-            view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
-            popup_win = view.window()
-            if popup_win is not None and popup_win is not self.window():
-                popup_win.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
-                popup_win.setStyleSheet(
-                    f"background-color: {AppTheme.BG_CARD}; border: 1.5px solid {AppTheme.BORDER_LIGHT}; border-radius: 8px;"
-                )
+        self._popup_panel = _PopupMenuPanel(
+            self,
+            pad=self.POPUP_PAD,
+            gap=self.ITEM_GAP,
+            row_h=self.ITEM_H,
+        )
+
+    def showPopup(self) -> None:
+        self._popup_panel.popup_at_combo()
+
+    def hidePopup(self) -> None:
+        self._popup_panel.hide()
+        super().hidePopup()
 
     def sync_item_alignments(self) -> None:
         model = cast(QAbstractItemModel | None, self.model())
@@ -90,7 +285,7 @@ class CenteredComboBox(QComboBox):
 
         rect = self.rect().adjusted(1, 1, -1, -1)
         bg_color = QColor("#F8FAFC") if not self.isEnabled() else QColor(AppTheme.BG_INPUT)
-        if self.isEnabled() and (self.hasFocus() or self.underMouse()):
+        if self.isEnabled() and (self.hasFocus() or self.underMouse() or self._popup_panel.isVisible()):
             border_color = QColor(AppTheme.BORDER_FOCUS)
         else:
             border_color = QColor(AppTheme.BORDER_LIGHT)
@@ -106,7 +301,9 @@ class CenteredComboBox(QComboBox):
 
         text_rect: QRect = self.rect().adjusted(8, 0, -8, 0)
         text_color = QColor("#CBD5E1") if not self.isEnabled() else QColor(AppTheme.TEXT_PRIMARY)
-        painter.setFont(self.font())
+        font = self.font()
+        font.setPixelSize(11)
+        painter.setFont(font)
         painter.setPen(QPen(text_color))
         painter.drawText(
             text_rect,
@@ -117,15 +314,33 @@ class CenteredComboBox(QComboBox):
 
 
 class FlowRowContainer(QWidget):
-    """简单流式换行容器，用于按可用宽度自动排列页码按钮"""
+    """按实际行数自适应高度的流式换行容器（上下内边距承接垂直余量，避免页码被裁剪）"""
 
-    def __init__(self, h_spacing: int = 6, v_spacing: int = 6, parent: QWidget | None = None) -> None:
+    def __init__(
+            self,
+            h_spacing: int = 6,
+            v_spacing: int = 6,
+            v_padding: int = 2,
+            parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self._h_spacing = h_spacing
         self._v_spacing = v_spacing
+        self._v_padding = max(0, v_padding)
         self._widgets: list[QWidget] = []
         self._in_relayout = False
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self._computed_height = 0
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        hint.setHeight(self._computed_height)
+        return hint
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        hint.setHeight(self._computed_height)
+        return hint
 
     def clear_widgets(self) -> None:
         for w in self._widgets:
@@ -148,22 +363,37 @@ class FlowRowContainer(QWidget):
         super().resizeEvent(event)
         self._relayout()
 
+    def _propagate_layout_update(self) -> None:
+        self.updateGeometry()
+        cur: QWidget | None = self.parentWidget()
+        while cur is not None:
+            lay = cur.layout()
+            if lay is not None:
+                lay.invalidate()
+            cur.updateGeometry()
+            cur = cur.parentWidget()
+
     def _relayout(self) -> None:
         if self._in_relayout:
             return
         self._in_relayout = True
         try:
             if not self._widgets:
-                if self.minimumHeight() != 0:
-                    self.setMinimumHeight(0)
-                    self.updateGeometry()
+                old_h = self._computed_height
+                self._computed_height = 0
+                self.setFixedHeight(0)
+                if old_h != 0:
+                    self._propagate_layout_update()
                 return
 
             parent_widget = self.parentWidget()
-            parent_w = parent_widget.width() if parent_widget is not None else 0
+            parent_w = 0
+            if parent_widget is not None:
+                contents_margins = parent_widget.contentsMargins()
+                parent_w = max(0, parent_widget.width() - contents_margins.left() - contents_margins.right())
             avail_w = max(120, self.width() or parent_w or 600)
             x = 0
-            y = 0
+            y = self._v_padding
             row_h = 0
 
             for w in self._widgets:
@@ -178,16 +408,17 @@ class FlowRowContainer(QWidget):
                 x += w_width + self._h_spacing
                 row_h = max(row_h, w_height)
 
-            total_h = y + row_h
-            if self.minimumHeight() != total_h:
-                self.setMinimumHeight(total_h)
-                self.updateGeometry()
+            total_h = y + row_h + self._v_padding
+            if self._computed_height != total_h or self.height() != total_h:
+                self._computed_height = total_h
+                self.setFixedHeight(total_h)
+                self._propagate_layout_update()
         finally:
             self._in_relayout = False
 
 
 class PageRangeSelector(QWidget):
-    """页码选择器（默认挑选页面；开启范围开关后支持起止双点连选 + 表达式双向同步）"""
+    """页码选择器（默认挑选多个页面；开启范围开关后支持起止双点连选 + 表达式双向同步）"""
 
     def __init__(self, placeholder: str = "例如：1-3, 5, 8-10", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -196,11 +427,13 @@ class PageRangeSelector(QWidget):
         self._range_anchor: int | None = None
         self._range_mode = False
         self._syncing = False
-        self._page_buttons: dict[int, QPushButton] = {}
+        self._page_buttons: dict[int, PageNumberButton] = {}
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(8)
+        root.setSpacing(6)
+        root.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinAndMaxSize)
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
@@ -209,16 +442,19 @@ class PageRangeSelector(QWidget):
         self._btn_range_toggle.setObjectName("pageToolBtn")
         self._btn_range_toggle.setCheckable(True)
         self._btn_range_toggle.setChecked(False)
+        self._btn_range_toggle.setFixedHeight(26)
         self._btn_range_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_range_toggle.toggled.connect(self._on_range_mode_toggled)
 
         self._btn_select_all = QPushButton("全选")
         self._btn_select_all.setObjectName("pageToolBtn")
+        self._btn_select_all.setFixedHeight(26)
         self._btn_select_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_select_all.clicked.connect(self._select_all)
 
         self._btn_clear_pages = QPushButton("清空")
         self._btn_clear_pages.setObjectName("pageToolBtn")
+        self._btn_clear_pages.setFixedHeight(26)
         self._btn_clear_pages.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_clear_pages.clicked.connect(self._clear_selection)
 
@@ -231,16 +467,9 @@ class PageRangeSelector(QWidget):
         toolbar.addWidget(self._lbl_hint, stretch=1)
         root.addLayout(toolbar)
 
-        self._scroll = QScrollArea(self)
-        self._scroll.setWidgetResizable(True)
-        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._scroll.setMaximumHeight(102)
-        self._scroll.setStyleSheet("background: transparent;")
-
-        self._btn_container = FlowRowContainer(h_spacing=6, v_spacing=6, parent=self._scroll)
-        self._scroll.setWidget(self._btn_container)
-        root.addWidget(self._scroll)
+        self._btn_container = FlowRowContainer(h_spacing=6, v_spacing=6, v_padding=2, parent=self)
+        self._btn_container.setVisible(False)
+        root.addWidget(self._btn_container)
 
         input_row = QHBoxLayout()
         input_row.setSpacing(10)
@@ -263,7 +492,7 @@ class PageRangeSelector(QWidget):
     def _default_hint_text(self) -> str:
         if self._range_mode:
             return f"共 {self._total_pages} 页（范围模式）：依次点击起始页与结束页即可连选（按住 Ctrl 可追加）"
-        return f"共 {self._total_pages} 页（挑选页面）：点击页码勾选或取消（按住 Ctrl 可多选）"
+        return f"共 {self._total_pages} 页（挑选页面）：点击页码可逐个勾选或取消多个页面"
 
     def _on_range_mode_toggled(self, checked: bool) -> None:
         self._range_mode = bool(checked)
@@ -289,29 +518,26 @@ class PageRangeSelector(QWidget):
 
         if safe_total <= 0:
             self._btn_container.clear_widgets()
-            self._scroll.setVisible(False)
+            self._btn_container.setVisible(False)
             self._lbl_hint.setText("未载入 PDF（加密文件请先解锁）")
         elif safe_total <= MAX_PAGE_BUTTONS:
             buttons: list[QPushButton] = []
             for p in range(1, safe_total + 1):
-                btn = QPushButton(str(p))
-                btn.setObjectName("pageNumBtn")
-                btn.setCheckable(True)
-                btn.setFixedSize(38, 30)
-                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn = PageNumberButton(p, self)
                 btn.clicked.connect(lambda _checked=False, page=p: self._on_page_button_clicked(page))
                 self._page_buttons[p] = btn
                 buttons.append(btn)
+            self._btn_container.setVisible(True)
             self._btn_container.set_widgets(buttons)
-            self._scroll.setVisible(True)
             self._lbl_hint.setText(self._default_hint_text())
         else:
             self._btn_container.clear_widgets()
-            self._scroll.setVisible(False)
+            self._btn_container.setVisible(False)
             self._lbl_hint.setText(f"共 {safe_total} 页（页数较多已折叠按键），请直接在下方输入页码范围")
 
         self._refresh_buttons_visual()
         self._refresh_controls_enabled()
+        self._btn_container._propagate_layout_update()
 
     def set_controls_enabled(self, enabled: bool) -> None:
         has_btn_grid = 0 < self._total_pages <= MAX_PAGE_BUTTONS
@@ -322,6 +548,7 @@ class PageRangeSelector(QWidget):
         self.line_edit.setEnabled(enabled)
         for btn in self._page_buttons.values():
             btn.setEnabled(enabled)
+            btn.update()
 
     def _refresh_controls_enabled(self) -> None:
         has_pages = 0 < self._total_pages <= MAX_PAGE_BUTTONS
@@ -361,18 +588,12 @@ class PageRangeSelector(QWidget):
 
         if not self._range_mode:
             self._range_anchor = None
-            if append_mode:
-                if page in self._selected_pages:
-                    self._selected_pages.remove(page)
-                else:
-                    self._selected_pages.add(page)
+            if page in self._selected_pages:
+                self._selected_pages.remove(page)
             else:
-                if self._selected_pages == {page}:
-                    self._selected_pages.clear()
-                else:
-                    self._selected_pages = {page}
+                self._selected_pages.add(page)
             self._lbl_hint.setText(
-                f"已选 {len(self._selected_pages)} 页（按住 Ctrl 可多选，开启“范围选择”可连选区间）"
+                f"已挑选 {len(self._selected_pages)} 个页面（点击可增减，开启“范围选择”可连选区间）"
                 if self._selected_pages
                 else self._default_hint_text()
             )
@@ -433,13 +654,11 @@ class PageRangeSelector(QWidget):
         for page, btn in self._page_buttons.items():
             is_selected = page in self._selected_pages
             is_anchor = self._range_mode and page == self._range_anchor
-            anchor_prop = "true" if is_anchor else "false"
-            state_changed = btn.isChecked() != is_selected or btn.property("anchor") != anchor_prop
+            btn.blockSignals(True)
             btn.setChecked(is_selected)
-            if state_changed:
-                btn.setProperty("anchor", anchor_prop)
-                btn.style().unpolish(btn)
-                btn.style().polish(btn)
+            btn.blockSignals(False)
+            btn.set_anchor(is_anchor)
+            btn.update()
 
     @staticmethod
     def _format_pages_to_expr(sorted_pages: list[int]) -> str:
@@ -622,7 +841,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         root_layout = QVBoxLayout(central)
         root_layout.setContentsMargins(18, 18, 18, 18)
-        root_layout.setSpacing(14)
+        root_layout.setSpacing(12)
 
         top_layout = QHBoxLayout()
         top_layout.setSpacing(14)
@@ -697,14 +916,16 @@ class MainWindow(QMainWindow):
 
         top_layout.addWidget(drop_zone, stretch=3)
         top_layout.addWidget(list_panel, stretch=5)
-        root_layout.addLayout(top_layout, stretch=4)
+        root_layout.addLayout(top_layout, stretch=3)
 
         self._tabs = QTabWidget(self)
+        self._tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self._tabs.addTab(self._build_split_tab(), "拆分页面")
         self._tabs.addTab(self._build_merge_tab(), "合并 PDF")
         self._tabs.addTab(self._build_compress_tab(), "压小体积")
         self._tabs.addTab(self._build_to_images_tab(), "转成图片")
-        root_layout.addWidget(self._tabs, stretch=4)
+        self._tabs.currentChanged.connect(lambda _idx: self._on_tab_changed())
+        root_layout.addWidget(self._tabs)
 
         bottom_frame = QFrame(self)
         bottom_frame.setObjectName("card")
@@ -736,11 +957,23 @@ class MainWindow(QMainWindow):
         bottom_layout.addLayout(status_row)
         root_layout.addWidget(bottom_frame)
 
+    def _on_tab_changed(self) -> None:
+        current_tab = self._tabs.currentWidget()
+        if current_tab is not None:
+            for selector in current_tab.findChildren(PageRangeSelector):
+                selector._btn_container._relayout()
+                selector._btn_container._propagate_layout_update()
+        self._tabs.updateGeometry()
+        if self.centralWidget() is not None and self.centralWidget().layout() is not None:
+            self.centralWidget().layout().invalidate()
+
     def _build_split_tab(self) -> QWidget:
         w = QWidget(self)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(10)
+        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinAndMaxSize)
 
         desc = QLabel("使用当前选中的 PDF（未选中时默认使用列表第一份），按页码提取为独立新文件。")
         desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
@@ -758,50 +991,63 @@ class MainWindow(QMainWindow):
         layout.addWidget(desc)
         layout.addWidget(self._split_page_selector)
         layout.addLayout(action_row)
-        layout.addStretch(1)
         return w
 
     def _build_merge_tab(self) -> QWidget:
         w = QWidget(self)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(12)
+        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinAndMaxSize)
+
+        top_block = QVBoxLayout()
+        top_block.setSpacing(6)
 
         desc = QLabel("按上方文件列表的先后顺序，将多份 PDF 合并为一份新 PDF（可用“上移/下移”调整顺序）。")
-        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
+        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500;")
+        desc.setWordWrap(True)
 
-        row = QHBoxLayout()
-        row.setSpacing(10)
         self._lbl_merge_tip = QLabel("至少需要 2 份 PDF 才能合并")
-        self._lbl_merge_tip.setStyleSheet(f"color: {AppTheme.TEXT_MUTED}; font-weight: 500;")
-        row.addWidget(self._lbl_merge_tip, stretch=1)
+        self._lbl_merge_tip.setStyleSheet(f"color: {AppTheme.TEXT_MUTED}; font-size: 12px; font-weight: 600;")
 
+        top_block.addWidget(desc)
+        top_block.addWidget(self._lbl_merge_tip)
+
+        bottom_row = QHBoxLayout()
+        bottom_row.addStretch(1)
         self._btn_run_merge = QPushButton("合并并另存")
         self._btn_run_merge.setObjectName("primaryBtn")
         self._btn_run_merge.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_merge.clicked.connect(self._on_run_merge)
-        row.addWidget(self._btn_run_merge)
+        bottom_row.addWidget(self._btn_run_merge)
 
-        layout.addWidget(desc)
-        layout.addLayout(row)
+        layout.addLayout(top_block)
         layout.addStretch(1)
+        layout.addLayout(bottom_row)
         return w
 
     def _build_compress_tab(self) -> QWidget:
         w = QWidget(self)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setSpacing(10)
+        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinAndMaxSize)
+
+        top_block = QVBoxLayout()
+        top_block.setSpacing(6)
 
         desc = QLabel("按实际渲染 DPI 压制超清内嵌图像并清理冗余对象。扫描件/多图 PDF 效果明显；纯文字 PDF 空间有限。")
-        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
+        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500;")
+        desc.setWordWrap(True)
 
-        row = QHBoxLayout()
-        row.setSpacing(10)
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(10)
         lbl = QLabel("压缩档位：")
         lbl.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-        lbl.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
-        row.addWidget(lbl)
+        lbl.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-size: 12px; font-weight: 600;")
+        preset_row.addWidget(lbl)
 
         self._cmb_compress_preset = CenteredComboBox(self)
         self._cmb_compress_preset.add_centered_item("清晰优先（≤180 DPI，画质高）", "clear")
@@ -810,26 +1056,32 @@ class MainWindow(QMainWindow):
         self._cmb_compress_preset.setCurrentIndex(1)
         self._cmb_compress_preset.setMinimumWidth(270)
         self._cmb_compress_preset.setCursor(Qt.CursorShape.PointingHandCursor)
-        row.addWidget(self._cmb_compress_preset)
+        preset_row.addWidget(self._cmb_compress_preset)
+        preset_row.addStretch(1)
 
-        row.addStretch(1)
+        top_block.addWidget(desc)
+        top_block.addLayout(preset_row)
 
+        bottom_row = QHBoxLayout()
+        bottom_row.addStretch(1)
         self._btn_run_compress = QPushButton("开始压小并另存")
         self._btn_run_compress.setObjectName("primaryBtn")
         self._btn_run_compress.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_compress.clicked.connect(self._on_run_compress)
-        row.addWidget(self._btn_run_compress)
+        bottom_row.addWidget(self._btn_run_compress)
 
-        layout.addWidget(desc)
-        layout.addLayout(row)
+        layout.addLayout(top_block)
         layout.addStretch(1)
+        layout.addLayout(bottom_row)
         return w
 
     def _build_to_images_tab(self) -> QWidget:
         w = QWidget(self)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(10)
+        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinAndMaxSize)
 
         desc = QLabel("将 PDF 页面渲染导出为图片到指定文件夹，适合发图预览、插入文档或逐页查看。")
         desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
@@ -878,7 +1130,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(desc)
         layout.addWidget(self._img_page_selector)
         layout.addLayout(row)
-        layout.addStretch(1)
         return w
 
     def _apply_base_styles(self) -> None:
@@ -946,49 +1197,24 @@ class MainWindow(QMainWindow):
                 border-color: #E2E8F0;
             }}
             QPushButton#pageToolBtn {{
-                padding: 4px 11px;
+                padding: 3px 11px;
                 font-size: 11px;
                 font-weight: 600;
                 border-radius: 8px;
                 background-color: #FAF5FF;
                 color: {AppTheme.TEXT_SECONDARY};
-                border: 1px solid {AppTheme.BORDER_LIGHT};
+                border: 1.5px solid {AppTheme.BORDER_ACCENT};
             }}
             QPushButton#pageToolBtn:hover:!disabled {{
                 background-color: #EDE9FE;
                 color: {AppTheme.TEXT_PRIMARY};
-                border-color: {AppTheme.BORDER_FOCUS};
+                border: 1.5px solid {AppTheme.BORDER_FOCUS};
             }}
             QPushButton#pageToolBtn:checked {{
                 background-color: #FFF1F2;
                 color: {AppTheme.ERROR_TEXT};
                 border: 1.5px solid {AppTheme.BORDER_ACCENT};
                 font-weight: 700;
-            }}
-            QPushButton#pageNumBtn {{
-                padding: 0px;
-                font-size: 12px;
-                font-weight: 600;
-                border-radius: 8px;
-                background-color: #FFFFFF;
-                color: {AppTheme.TEXT_PRIMARY};
-                border: 1.5px solid {AppTheme.BORDER_LIGHT};
-            }}
-            QPushButton#pageNumBtn:hover:!disabled {{
-                background-color: #F5F3FF;
-                border-color: {AppTheme.BORDER_FOCUS};
-            }}
-            QPushButton#pageNumBtn:checked {{
-                background: qlineargradient(
-                    x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #DDD6FE, stop:1 #FBCFE8
-                );
-                color: {AppTheme.TEXT_PRIMARY};
-                border: 1.5px solid {AppTheme.PRIMARY_BTN};
-                font-weight: 700;
-            }}
-            QPushButton#pageNumBtn[anchor="true"] {{
-                border: 2px solid {AppTheme.ACCENT_ORANGE};
             }}
             QPushButton#primaryBtn {{
                 background: qlineargradient(
@@ -1038,33 +1264,10 @@ class MainWindow(QMainWindow):
             }}
             QComboBox {{
                 color: {AppTheme.TEXT_PRIMARY};
-                font-size: 12px;
+                font-size: 11px;
                 font-weight: 500;
                 border: none;
                 background: transparent;
-            }}
-            QComboBox QAbstractItemView {{
-                background-color: {AppTheme.BG_CARD};
-                color: {AppTheme.TEXT_PRIMARY};
-                border: 1.5px solid {AppTheme.BORDER_LIGHT};
-                border-radius: 8px;
-                padding: 4px;
-                selection-background-color: #EDE9FE;
-                selection-color: {AppTheme.TEXT_PRIMARY};
-                outline: none;
-            }}
-            QComboBox QAbstractItemView::item {{
-                min-height: 28px;
-                padding: 4px 10px;
-                border-radius: 6px;
-            }}
-            QComboBox QAbstractItemView::item:hover {{
-                background-color: #F5F3FF;
-                color: {AppTheme.TEXT_PRIMARY};
-            }}
-            QComboBox QAbstractItemView::item:selected {{
-                background-color: #EDE9FE;
-                color: {AppTheme.TEXT_PRIMARY};
             }}
             QComboBox::drop-down {{
                 width: 0px;
