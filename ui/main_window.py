@@ -1011,12 +1011,14 @@ class MainWindow(QMainWindow):
 
         desc = QLabel("按上方文件列表的先后顺序，将多份 PDF 合并为一份新 PDF（可用“上移/下移”调整顺序）。")
         desc.setStyleSheet(
-            f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500; background: transparent;")
+            f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500; background: transparent;"
+        )
         desc.setWordWrap(True)
 
         self._lbl_merge_tip = QLabel("至少需要 2 份 PDF 才能合并")
         self._lbl_merge_tip.setStyleSheet(
-            f"color: {AppTheme.TEXT_MUTED}; font-size: 12px; font-weight: 600; background: transparent;")
+            f"color: {AppTheme.TEXT_MUTED}; font-size: 12px; font-weight: 600; background: transparent;"
+        )
 
         bottom_row = QHBoxLayout()
         bottom_row.setContentsMargins(0, 0, 0, 0)
@@ -1045,7 +1047,8 @@ class MainWindow(QMainWindow):
 
         desc = QLabel("按实际渲染 DPI 压制超清内嵌图像并清理冗余对象。扫描件/多图 PDF 效果明显；纯文字 PDF 空间有限。")
         desc.setStyleSheet(
-            f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500; background: transparent;")
+            f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500; background: transparent;"
+        )
         desc.setWordWrap(True)
 
         preset_row = QHBoxLayout()
@@ -1053,7 +1056,8 @@ class MainWindow(QMainWindow):
         lbl = QLabel("压缩档位：")
         lbl.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         lbl.setStyleSheet(
-            f"color: {AppTheme.TEXT_PRIMARY}; font-size: 12px; font-weight: 600; background: transparent;")
+            f"color: {AppTheme.TEXT_PRIMARY}; font-size: 12px; font-weight: 600; background: transparent;"
+        )
         preset_row.addWidget(lbl)
 
         self._cmb_compress_preset = CenteredComboBox(self)
@@ -1325,11 +1329,16 @@ class MainWindow(QMainWindow):
                 padding: 4px;
                 font-size: 12px;
                 font-weight: 500;
+                outline: none;
             }}
             QListWidget::item {{
-                padding: 6px 10px;
+                padding: 6px 14px;
                 border-radius: 9px;
                 margin-bottom: 2px;
+                outline: none;
+            }}
+            QListWidget::item:focus {{
+                outline: none;
             }}
             QListWidget::item:selected {{
                 background: qlineargradient(
@@ -1338,6 +1347,7 @@ class MainWindow(QMainWindow):
                 );
                 color: #FFFFFF;
                 font-weight: 700;
+                outline: none;
             }}
             QListWidget::item:hover:!selected {{
                 background-color: #2E3848;
