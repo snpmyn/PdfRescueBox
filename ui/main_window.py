@@ -57,6 +57,15 @@ class CenteredComboBox(QComboBox):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFixedHeight(32)
+        view = self.view()
+        if view is not None:
+            view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+            popup_win = view.window()
+            if popup_win is not None and popup_win is not self.window():
+                popup_win.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+                popup_win.setStyleSheet(
+                    f"background-color: {AppTheme.BG_CARD}; border: 1.5px solid {AppTheme.BORDER_LIGHT}; border-radius: 8px;"
+                )
 
     def sync_item_alignments(self) -> None:
         model = cast(QAbstractItemModel | None, self.model())
@@ -991,6 +1000,29 @@ class MainWindow(QMainWindow):
                 font-weight: 500;
                 border: none;
                 background: transparent;
+            }}
+            QComboBox QAbstractItemView {{
+                background-color: {AppTheme.BG_CARD};
+                color: {AppTheme.TEXT_PRIMARY};
+                border: 1.5px solid {AppTheme.BORDER_LIGHT};
+                border-radius: 8px;
+                padding: 4px;
+                selection-background-color: #EDE9FE;
+                selection-color: {AppTheme.TEXT_PRIMARY};
+                outline: none;
+            }}
+            QComboBox QAbstractItemView::item {{
+                min-height: 28px;
+                padding: 4px 10px;
+                border-radius: 6px;
+            }}
+            QComboBox QAbstractItemView::item:hover {{
+                background-color: #F5F3FF;
+                color: {AppTheme.TEXT_PRIMARY};
+            }}
+            QComboBox QAbstractItemView::item:selected {{
+                background-color: #EDE9FE;
+                color: {AppTheme.TEXT_PRIMARY};
             }}
             QComboBox::drop-down {{
                 width: 0px;
