@@ -187,13 +187,14 @@ class FlowRowContainer(QWidget):
 
 
 class PageRangeSelector(QWidget):
-    """日期范围式页码选择器（起止双点连选、随时重选修改 + 表达式双向同步）"""
+    """页码选择器（默认挑选页面；开启范围开关后支持起止双点连选 + 表达式双向同步）"""
 
     def __init__(self, placeholder: str = "例如：1-3, 5, 8-10", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._total_pages = 0
         self._selected_pages: set[int] = set()
         self._range_anchor: int | None = None
+        self._range_mode = False
         self._syncing = False
         self._page_buttons: dict[int, QPushButton] = {}
 
@@ -203,6 +204,13 @@ class PageRangeSelector(QWidget):
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
+
+        self._btn_range_toggle = QPushButton("范围选择：关")
+        self._btn_range_toggle.setObjectName("pageToolBtn")
+        self._btn_range_toggle.setCheckable(True)
+        self._btn_range_toggle.setChecked(False)
+        self._btn_range_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_range_toggle.toggled.connect(self._on_range_mode_toggled)
 
         self._btn_select_all = QPushButton("全选")
         self._btn_select_all.setObjectName("pageToolBtn")
@@ -217,6 +225,7 @@ class PageRangeSelector(QWidget):
         self._lbl_hint = QLabel("未载入 PDF")
         self._lbl_hint.setStyleSheet(f"color: {AppTheme.TEXT_MUTED}; font-size: 11px; font-weight: 500;")
 
+        toolbar.addWidget(self._btn_range_toggle)
         toolbar.addWidget(self._btn_select_all)
         toolbar.addWidget(self._btn_clear_pages)
         toolbar.addWidget(self._lbl_hint, stretch=1)
@@ -251,6 +260,20 @@ class PageRangeSelector(QWidget):
     def text(self) -> str:
         return self.line_edit.text()
 
+    def _default_hint_text(self) -> str:
+        if self._range_mode:
+            return f"共 {self._total_pages} 页（范围模式）：依次点击起始页与结束页即可连选（按住 Ctrl 可追加）"
+        return f"共 {self._total_pages} 页（挑选页面）：点击页码勾选或取消（按住 Ctrl 可多选）"
+
+    def _on_range_mode_toggled(self, checked: bool) -> None:
+        self._range_mode = bool(checked)
+        self._range_anchor = None
+        self._btn_range_toggle.setText("范围选择：开" if self._range_mode else "范围选择：关")
+        if 0 < self._total_pages <= MAX_PAGE_BUTTONS:
+            self._lbl_hint.setText(self._default_hint_text())
+        self._refresh_buttons_visual()
+        self._refresh_controls_enabled()
+
     def set_total_pages(self, total_pages: int) -> None:
         safe_total = max(0, int(total_pages))
         self._total_pages = safe_total
@@ -281,7 +304,7 @@ class PageRangeSelector(QWidget):
                 buttons.append(btn)
             self._btn_container.set_widgets(buttons)
             self._scroll.setVisible(True)
-            self._lbl_hint.setText(f"共 {safe_total} 页：依次点击起始页与结束页即可连选（按住 Ctrl 可追加多段）")
+            self._lbl_hint.setText(self._default_hint_text())
         else:
             self._btn_container.clear_widgets()
             self._scroll.setVisible(False)
@@ -292,6 +315,7 @@ class PageRangeSelector(QWidget):
 
     def set_controls_enabled(self, enabled: bool) -> None:
         has_btn_grid = 0 < self._total_pages <= MAX_PAGE_BUTTONS
+        self._btn_range_toggle.setEnabled(enabled and has_btn_grid)
         self._btn_select_all.setEnabled(enabled and has_btn_grid)
         self._btn_clear_pages.setEnabled(
             enabled and (bool(self._selected_pages) or bool(self.line_edit.text().strip())))
@@ -301,6 +325,7 @@ class PageRangeSelector(QWidget):
 
     def _refresh_controls_enabled(self) -> None:
         has_pages = 0 < self._total_pages <= MAX_PAGE_BUTTONS
+        self._btn_range_toggle.setEnabled(has_pages)
         self._btn_select_all.setEnabled(has_pages)
         self._btn_clear_pages.setEnabled(bool(self._selected_pages) or bool(self.line_edit.text().strip()))
 
@@ -310,7 +335,7 @@ class PageRangeSelector(QWidget):
         self._range_anchor = None
         self._selected_pages = set(range(1, self._total_pages + 1))
         self._sync_to_line_edit()
-        self._lbl_hint.setText(f"已全选第 1-{self._total_pages} 页（点击任意页码可重新选择范围）")
+        self._lbl_hint.setText(f"已全选第 1-{self._total_pages} 页")
         self._refresh_buttons_visual()
         self._refresh_controls_enabled()
 
@@ -323,7 +348,7 @@ class PageRangeSelector(QWidget):
         finally:
             self._syncing = False
         if 0 < self._total_pages <= MAX_PAGE_BUTTONS:
-            self._lbl_hint.setText(f"共 {self._total_pages} 页：依次点击起始页与结束页即可连选（按住 Ctrl 可追加多段）")
+            self._lbl_hint.setText(self._default_hint_text())
         self._refresh_buttons_visual()
         self._refresh_controls_enabled()
 
@@ -334,7 +359,24 @@ class PageRangeSelector(QWidget):
         modifiers = QApplication.keyboardModifiers()
         append_mode = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
 
-        if self._range_anchor is None:
+        if not self._range_mode:
+            self._range_anchor = None
+            if append_mode:
+                if page in self._selected_pages:
+                    self._selected_pages.remove(page)
+                else:
+                    self._selected_pages.add(page)
+            else:
+                if self._selected_pages == {page}:
+                    self._selected_pages.clear()
+                else:
+                    self._selected_pages = {page}
+            self._lbl_hint.setText(
+                f"已选 {len(self._selected_pages)} 页（按住 Ctrl 可多选，开启“范围选择”可连选区间）"
+                if self._selected_pages
+                else self._default_hint_text()
+            )
+        elif self._range_anchor is None:
             self._range_anchor = page
             if append_mode:
                 self._selected_pages.add(page)
@@ -390,7 +432,7 @@ class PageRangeSelector(QWidget):
     def _refresh_buttons_visual(self) -> None:
         for page, btn in self._page_buttons.items():
             is_selected = page in self._selected_pages
-            is_anchor = page == self._range_anchor
+            is_anchor = self._range_mode and page == self._range_anchor
             anchor_prop = "true" if is_anchor else "false"
             state_changed = btn.isChecked() != is_selected or btn.property("anchor") != anchor_prop
             btn.setChecked(is_selected)
