@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable, cast
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent
+from PySide6.QtCore import QRect, Qt, QAbstractItemModel
+from PySide6.QtGui import QBrush, QCloseEvent, QColor, QDragEnterEvent, QDropEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -23,6 +25,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -37,11 +41,399 @@ from core.pdf_service import (
     format_bytes,
     inspect_pdf,
     merge_pdfs,
+    parse_page_ranges,
     pdf_to_images,
     split_pdf,
 )
 from core.worker import PdfTaskWorker
 from ui.theme import AppTheme
+
+MAX_PAGE_BUTTONS = 24
+
+
+class CenteredComboBox(QComboBox):
+    """当前选中文本与下拉项均严格水平 + 垂直居中的 QComboBox"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(32)
+
+    def sync_item_alignments(self) -> None:
+        model = cast(QAbstractItemModel | None, self.model())
+        if model is None:
+            return
+        for row in range(self.count()):
+            idx = model.index(row, 0)
+            model.setData(
+                idx,
+                int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+                Qt.ItemDataRole.TextAlignmentRole,
+            )
+
+    def add_centered_item(self, text: str, user_data=None) -> None:
+        super().addItem(text, user_data)
+        self.sync_item_alignments()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        bg_color = QColor("#F8FAFC") if not self.isEnabled() else QColor(AppTheme.BG_INPUT)
+        if self.isEnabled() and (self.hasFocus() or self.underMouse()):
+            border_color = QColor(AppTheme.BORDER_FOCUS)
+        else:
+            border_color = QColor(AppTheme.BORDER_LIGHT)
+
+        painter.setBrush(QBrush(bg_color))
+        painter.setPen(QPen(border_color, 1.5))
+        painter.drawRoundedRect(rect, 8.0, 8.0)
+
+        text = self.currentText()
+        if not text:
+            painter.end()
+            return
+
+        text_rect: QRect = self.rect().adjusted(8, 0, -8, 0)
+        text_color = QColor("#CBD5E1") if not self.isEnabled() else QColor(AppTheme.TEXT_PRIMARY)
+        painter.setFont(self.font())
+        painter.setPen(QPen(text_color))
+        painter.drawText(
+            text_rect,
+            int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+            text,
+        )
+        painter.end()
+
+
+class FlowRowContainer(QWidget):
+    """简单流式换行容器，用于按可用宽度自动排列页码按钮"""
+
+    def __init__(self, h_spacing: int = 6, v_spacing: int = 6, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._h_spacing = h_spacing
+        self._v_spacing = v_spacing
+        self._widgets: list[QWidget] = []
+        self._in_relayout = False
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+    def clear_widgets(self) -> None:
+        for w in self._widgets:
+            w.setParent(None)
+            w.deleteLater()
+        self._widgets.clear()
+        self._relayout()
+
+    def set_widgets(self, widgets: Iterable[QWidget]) -> None:
+        for w in self._widgets:
+            w.setParent(None)
+            w.deleteLater()
+        self._widgets = list(widgets)
+        for w in self._widgets:
+            w.setParent(self)
+            w.show()
+        self._relayout()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._relayout()
+
+    def _relayout(self) -> None:
+        if self._in_relayout:
+            return
+        self._in_relayout = True
+        try:
+            if not self._widgets:
+                if self.minimumHeight() != 0:
+                    self.setMinimumHeight(0)
+                    self.updateGeometry()
+                return
+
+            parent_widget = self.parentWidget()
+            parent_w = parent_widget.width() if parent_widget is not None else 0
+            avail_w = max(120, self.width() or parent_w or 600)
+            x = 0
+            y = 0
+            row_h = 0
+
+            for w in self._widgets:
+                hint = w.sizeHint()
+                w_width = max(34, hint.width())
+                w_height = max(28, hint.height())
+                if x > 0 and x + w_width > avail_w:
+                    x = 0
+                    y += row_h + self._v_spacing
+                    row_h = 0
+                w.setGeometry(x, y, w_width, w_height)
+                x += w_width + self._h_spacing
+                row_h = max(row_h, w_height)
+
+            total_h = y + row_h
+            if self.minimumHeight() != total_h:
+                self.setMinimumHeight(total_h)
+                self.updateGeometry()
+        finally:
+            self._in_relayout = False
+
+
+class PageRangeSelector(QWidget):
+    """日期范围式页码选择器（起止双点连选、随时重选修改 + 表达式双向同步）"""
+
+    def __init__(self, placeholder: str = "例如：1-3, 5, 8-10", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._total_pages = 0
+        self._selected_pages: set[int] = set()
+        self._range_anchor: int | None = None
+        self._syncing = False
+        self._page_buttons: dict[int, QPushButton] = {}
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(8)
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+
+        self._btn_select_all = QPushButton("全选")
+        self._btn_select_all.setObjectName("pageToolBtn")
+        self._btn_select_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_select_all.clicked.connect(self._select_all)
+
+        self._btn_clear_pages = QPushButton("清空")
+        self._btn_clear_pages.setObjectName("pageToolBtn")
+        self._btn_clear_pages.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_clear_pages.clicked.connect(self._clear_selection)
+
+        self._lbl_hint = QLabel("未载入 PDF")
+        self._lbl_hint.setStyleSheet(f"color: {AppTheme.TEXT_MUTED}; font-size: 11px; font-weight: 500;")
+
+        toolbar.addWidget(self._btn_select_all)
+        toolbar.addWidget(self._btn_clear_pages)
+        toolbar.addWidget(self._lbl_hint, stretch=1)
+        root.addLayout(toolbar)
+
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setMaximumHeight(102)
+        self._scroll.setStyleSheet("background: transparent;")
+
+        self._btn_container = FlowRowContainer(h_spacing=6, v_spacing=6, parent=self._scroll)
+        self._scroll.setWidget(self._btn_container)
+        root.addWidget(self._scroll)
+
+        input_row = QHBoxLayout()
+        input_row.setSpacing(10)
+
+        lbl = QLabel("页码表达式（留空则全部）：")
+        lbl.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 600; font-size: 12px;")
+        input_row.addWidget(lbl)
+
+        self.line_edit = QLineEdit(self)
+        self.line_edit.setPlaceholderText(placeholder)
+        self.line_edit.textChanged.connect(self._on_text_changed)
+        input_row.addWidget(self.line_edit, stretch=1)
+
+        root.addLayout(input_row)
+        self._refresh_controls_enabled()
+
+    def text(self) -> str:
+        return self.line_edit.text()
+
+    def set_total_pages(self, total_pages: int) -> None:
+        safe_total = max(0, int(total_pages))
+        self._total_pages = safe_total
+        self._selected_pages.clear()
+        self._range_anchor = None
+        self._page_buttons.clear()
+
+        self._syncing = True
+        try:
+            self.line_edit.clear()
+        finally:
+            self._syncing = False
+
+        if safe_total <= 0:
+            self._btn_container.clear_widgets()
+            self._scroll.setVisible(False)
+            self._lbl_hint.setText("未载入 PDF（加密文件请先解锁）")
+        elif safe_total <= MAX_PAGE_BUTTONS:
+            buttons: list[QPushButton] = []
+            for p in range(1, safe_total + 1):
+                btn = QPushButton(str(p))
+                btn.setObjectName("pageNumBtn")
+                btn.setCheckable(True)
+                btn.setFixedSize(38, 30)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.clicked.connect(lambda _checked=False, page=p: self._on_page_button_clicked(page))
+                self._page_buttons[p] = btn
+                buttons.append(btn)
+            self._btn_container.set_widgets(buttons)
+            self._scroll.setVisible(True)
+            self._lbl_hint.setText(f"共 {safe_total} 页：依次点击起始页与结束页即可连选（按住 Ctrl 可追加多段）")
+        else:
+            self._btn_container.clear_widgets()
+            self._scroll.setVisible(False)
+            self._lbl_hint.setText(f"共 {safe_total} 页（页数较多已折叠按键），请直接在下方输入页码范围")
+
+        self._refresh_buttons_visual()
+        self._refresh_controls_enabled()
+
+    def set_controls_enabled(self, enabled: bool) -> None:
+        has_btn_grid = 0 < self._total_pages <= MAX_PAGE_BUTTONS
+        self._btn_select_all.setEnabled(enabled and has_btn_grid)
+        self._btn_clear_pages.setEnabled(
+            enabled and (bool(self._selected_pages) or bool(self.line_edit.text().strip())))
+        self.line_edit.setEnabled(enabled)
+        for btn in self._page_buttons.values():
+            btn.setEnabled(enabled)
+
+    def _refresh_controls_enabled(self) -> None:
+        has_pages = 0 < self._total_pages <= MAX_PAGE_BUTTONS
+        self._btn_select_all.setEnabled(has_pages)
+        self._btn_clear_pages.setEnabled(bool(self._selected_pages) or bool(self.line_edit.text().strip()))
+
+    def _select_all(self) -> None:
+        if self._total_pages <= 0:
+            return
+        self._range_anchor = None
+        self._selected_pages = set(range(1, self._total_pages + 1))
+        self._sync_to_line_edit()
+        self._lbl_hint.setText(f"已全选第 1-{self._total_pages} 页（点击任意页码可重新选择范围）")
+        self._refresh_buttons_visual()
+        self._refresh_controls_enabled()
+
+    def _clear_selection(self) -> None:
+        self._range_anchor = None
+        self._selected_pages.clear()
+        self._syncing = True
+        try:
+            self.line_edit.clear()
+        finally:
+            self._syncing = False
+        if 0 < self._total_pages <= MAX_PAGE_BUTTONS:
+            self._lbl_hint.setText(f"共 {self._total_pages} 页：依次点击起始页与结束页即可连选（按住 Ctrl 可追加多段）")
+        self._refresh_buttons_visual()
+        self._refresh_controls_enabled()
+
+    def _on_page_button_clicked(self, page: int) -> None:
+        if self._total_pages <= 0 or page < 1 or page > self._total_pages:
+            return
+
+        modifiers = QApplication.keyboardModifiers()
+        append_mode = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+
+        if self._range_anchor is None:
+            self._range_anchor = page
+            if append_mode:
+                self._selected_pages.add(page)
+                self._lbl_hint.setText(f"已追加起点第 {page} 页，请点击结束页")
+            else:
+                self._selected_pages = {page}
+                self._lbl_hint.setText(f"已选起点第 {page} 页，请点击结束页（再点第 {page} 页可单选该页）")
+        else:
+            start_p = min(self._range_anchor, page)
+            end_p = max(self._range_anchor, page)
+            new_range = set(range(start_p, end_p + 1))
+            if append_mode:
+                self._selected_pages.update(new_range)
+            else:
+                self._selected_pages = new_range
+            self._range_anchor = None
+            range_desc = f"第 {start_p} 页" if start_p == end_p else f"第 {start_p}-{end_p} 页"
+            self._lbl_hint.setText(f"已选 {range_desc}（点击任意页码可随时重选，按住 Ctrl 可追加）")
+
+        self._sync_to_line_edit()
+        self._refresh_buttons_visual()
+        self._refresh_controls_enabled()
+
+    def _sync_to_line_edit(self) -> None:
+        expr = self._format_pages_to_expr(sorted(self._selected_pages))
+        self._syncing = True
+        try:
+            self.line_edit.setText(expr)
+        finally:
+            self._syncing = False
+
+    def _on_text_changed(self, text: str) -> None:
+        if self._syncing:
+            return
+        if self._total_pages <= 0 or self._total_pages > MAX_PAGE_BUTTONS:
+            self._refresh_controls_enabled()
+            return
+
+        cleaned = text.strip()
+        self._range_anchor = None
+        if not cleaned:
+            self._selected_pages.clear()
+            self._refresh_buttons_visual()
+            self._refresh_controls_enabled()
+            return
+
+        parsed = self._try_parse_pages_for_preview(cleaned, self._total_pages)
+        if parsed is not None:
+            self._selected_pages = parsed
+            self._refresh_buttons_visual()
+        self._refresh_controls_enabled()
+
+    def _refresh_buttons_visual(self) -> None:
+        for page, btn in self._page_buttons.items():
+            is_selected = page in self._selected_pages
+            is_anchor = page == self._range_anchor
+            btn.setChecked(is_selected)
+            btn.setProperty("anchor", "true" if is_anchor else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+    @staticmethod
+    def _format_pages_to_expr(sorted_pages: list[int]) -> str:
+        if not sorted_pages:
+            return ""
+        ranges: list[str] = []
+        start = prev = sorted_pages[0]
+        for p in sorted_pages[1:]:
+            if p == prev + 1:
+                prev = p
+            else:
+                ranges.append(f"{start}-{prev}" if start != prev else str(start))
+                start = prev = p
+        ranges.append(f"{start}-{prev}" if start != prev else str(start))
+        return ", ".join(ranges)
+
+    @staticmethod
+    def _try_parse_pages_for_preview(expr: str, total_pages: int) -> set[int] | None:
+        try:
+            indices = parse_page_ranges(expr, total_pages)
+            return {idx + 1 for idx in indices}
+        except ValueError:
+            normalized = expr.replace("，", ",").replace("～", "-").replace("~", "-").replace("—", "-")
+            result: set[int] = set()
+            for raw_part in normalized.split(","):
+                part = raw_part.strip()
+                if not part:
+                    continue
+                if "-" in part:
+                    bounds = [b.strip() for b in part.split("-")]
+                    if len(bounds) != 2 or not bounds[1]:
+                        return None
+                    if not re.fullmatch(r"\d+", bounds[0]) or not re.fullmatch(r"\d+", bounds[1]):
+                        return None
+                    a, b = int(bounds[0]), int(bounds[1])
+                    if 1 <= a <= b <= total_pages:
+                        result.update(range(a, b + 1))
+                    else:
+                        return None
+                else:
+                    if not re.fullmatch(r"\d+", part):
+                        return None
+                    p = int(part)
+                    if 1 <= p <= total_pages:
+                        result.add(p)
+                    else:
+                        return None
+            return result
 
 
 class DropZoneFrame(QFrame):
@@ -114,9 +506,11 @@ class MainWindow(QMainWindow):
         self._last_output_target: str | None = None
         self._retry_callback: Callable[[], None] | None = None
         self._retry_target_path: str | None = None
+        self._last_selector_pdf_key: tuple[str, int, bool] | None = None
 
         self._init_ui()
         self._apply_base_styles()
+        self._sync_page_selectors_with_active_pdf(force=True)
         self._refresh_ui_state()
 
     @staticmethod
@@ -145,7 +539,6 @@ class MainWindow(QMainWindow):
         return text
 
     def _ensure_pdf_unlocked(self, info: PdfInfo) -> bool:
-        """确保加密 PDF 已输入并校验通过密码"""
         if not info.is_encrypted and not info.needs_password:
             return True
 
@@ -176,7 +569,6 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(18, 18, 18, 18)
         root_layout.setSpacing(14)
 
-        # 顶部：文件导入与队列列表
         top_layout = QHBoxLayout()
         top_layout.setSpacing(14)
 
@@ -242,8 +634,8 @@ class MainWindow(QMainWindow):
 
         self._file_list = QListWidget(self)
         self._file_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self._file_list.currentRowChanged.connect(lambda _row: self._refresh_ui_state())
-        self._file_list.itemSelectionChanged.connect(self._refresh_ui_state)
+        self._file_list.currentRowChanged.connect(lambda _row: self._on_file_selection_changed())
+        self._file_list.itemSelectionChanged.connect(self._on_file_selection_changed)
 
         list_layout.addLayout(header_row)
         list_layout.addWidget(self._file_list)
@@ -252,7 +644,6 @@ class MainWindow(QMainWindow):
         top_layout.addWidget(list_panel, stretch=5)
         root_layout.addLayout(top_layout, stretch=4)
 
-        # 中部：四大核心功能区
         self._tabs = QTabWidget(self)
         self._tabs.addTab(self._build_split_tab(), "拆分页面")
         self._tabs.addTab(self._build_merge_tab(), "合并 PDF")
@@ -260,7 +651,6 @@ class MainWindow(QMainWindow):
         self._tabs.addTab(self._build_to_images_tab(), "转成图片")
         root_layout.addWidget(self._tabs, stretch=4)
 
-        # 底部：进度条、状态反馈与打开输出目录
         bottom_frame = QFrame(self)
         bottom_frame.setObjectName("card")
         bottom_layout = QVBoxLayout(bottom_frame)
@@ -294,30 +684,25 @@ class MainWindow(QMainWindow):
     def _build_split_tab(self) -> QWidget:
         w = QWidget(self)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
 
         desc = QLabel("使用当前选中的 PDF（未选中时默认使用列表第一份），按页码提取为独立新文件。")
         desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
 
-        row = QHBoxLayout()
-        row.setSpacing(10)
-        lbl = QLabel("提取页码（留空则导出全部）：")
-        lbl.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
-        row.addWidget(lbl)
+        self._split_page_selector = PageRangeSelector("例如：1-3, 5, 8-10", self)
 
-        self._txt_split_pages = QLineEdit(self)
-        self._txt_split_pages.setPlaceholderText("例如：1-3, 5, 8-10")
-        row.addWidget(self._txt_split_pages, stretch=1)
-
+        action_row = QHBoxLayout()
+        action_row.addStretch(1)
         self._btn_run_split = QPushButton("开始拆分并另存")
         self._btn_run_split.setObjectName("primaryBtn")
         self._btn_run_split.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_split.clicked.connect(self._on_run_split)
-        row.addWidget(self._btn_run_split)
+        action_row.addWidget(self._btn_run_split)
 
         layout.addWidget(desc)
-        layout.addLayout(row)
+        layout.addWidget(self._split_page_selector)
+        layout.addLayout(action_row)
         layout.addStretch(1)
         return w
 
@@ -359,14 +744,16 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         row.setSpacing(10)
         lbl = QLabel("压缩档位：")
+        lbl.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         lbl.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
         row.addWidget(lbl)
 
-        self._cmb_compress_preset = QComboBox(self)
-        self._cmb_compress_preset.addItem("清晰优先（≤180 DPI，画质高）", "clear")
-        self._cmb_compress_preset.addItem("均衡（≤135 DPI，推荐日常传材料）", "balanced")
-        self._cmb_compress_preset.addItem("极限压小（≤96 DPI，适合严苛大小限制）", "compact")
+        self._cmb_compress_preset = CenteredComboBox(self)
+        self._cmb_compress_preset.add_centered_item("清晰优先（≤180 DPI，画质高）", "clear")
+        self._cmb_compress_preset.add_centered_item("均衡（≤135 DPI，推荐日常传材料）", "balanced")
+        self._cmb_compress_preset.add_centered_item("极限压小（≤96 DPI，适合严苛大小限制）", "compact")
         self._cmb_compress_preset.setCurrentIndex(1)
+        self._cmb_compress_preset.setMinimumWidth(270)
         self._cmb_compress_preset.setCursor(Qt.CursorShape.PointingHandCursor)
         row.addWidget(self._cmb_compress_preset)
 
@@ -386,34 +773,31 @@ class MainWindow(QMainWindow):
     def _build_to_images_tab(self) -> QWidget:
         w = QWidget(self)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
 
         desc = QLabel("将 PDF 页面渲染导出为图片到指定文件夹，适合发图预览、插入文档或逐页查看。")
         desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
 
+        self._img_page_selector = PageRangeSelector("例如：1-5", self)
+
         row = QHBoxLayout()
         row.setSpacing(10)
-        lbl_p = QLabel("页码（留空全部）：")
-        lbl_p.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
-        row.addWidget(lbl_p)
-
-        self._txt_img_pages = QLineEdit(self)
-        self._txt_img_pages.setPlaceholderText("例如：1-5")
-        self._txt_img_pages.setFixedWidth(140)
-        row.addWidget(self._txt_img_pages)
 
         lbl_f = QLabel("格式：")
+        lbl_f.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         lbl_f.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
         row.addWidget(lbl_f)
 
-        self._cmb_img_fmt = QComboBox(self)
-        self._cmb_img_fmt.addItem("PNG", "png")
-        self._cmb_img_fmt.addItem("JPG", "jpg")
+        self._cmb_img_fmt = CenteredComboBox(self)
+        self._cmb_img_fmt.add_centered_item("PNG", "png")
+        self._cmb_img_fmt.add_centered_item("JPG", "jpg")
+        self._cmb_img_fmt.setFixedWidth(92)
         self._cmb_img_fmt.setCursor(Qt.CursorShape.PointingHandCursor)
         row.addWidget(self._cmb_img_fmt)
 
         lbl_d = QLabel("清晰度 (DPI)：")
+        lbl_d.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         lbl_d.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 500;")
         row.addWidget(lbl_d)
 
@@ -421,7 +805,11 @@ class MainWindow(QMainWindow):
         self._spn_dpi.setRange(72, 400)
         self._spn_dpi.setValue(150)
         self._spn_dpi.setSingleStep(25)
-        self._spn_dpi.setFixedWidth(84)
+        self._spn_dpi.setFixedSize(92, 32)
+        self._spn_dpi.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+        line_edit = self._spn_dpi.lineEdit()
+        if line_edit is not None:
+            line_edit.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         row.addWidget(self._spn_dpi)
 
         row.addStretch(1)
@@ -433,6 +821,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self._btn_run_to_img)
 
         layout.addWidget(desc)
+        layout.addWidget(self._img_page_selector)
         layout.addLayout(row)
         layout.addStretch(1)
         return w
@@ -501,6 +890,51 @@ class MainWindow(QMainWindow):
                 color: #CBD5E1;
                 border-color: #E2E8F0;
             }}
+            QPushButton#pageToolBtn {{
+                padding: 4px 11px;
+                font-size: 11px;
+                font-weight: 600;
+                border-radius: 8px;
+                background-color: #FAF5FF;
+                color: {AppTheme.TEXT_SECONDARY};
+                border: 1px solid {AppTheme.BORDER_LIGHT};
+            }}
+            QPushButton#pageToolBtn:hover:!disabled {{
+                background-color: #EDE9FE;
+                color: {AppTheme.TEXT_PRIMARY};
+                border-color: {AppTheme.BORDER_FOCUS};
+            }}
+            QPushButton#pageToolBtn:checked {{
+                background-color: #FFF1F2;
+                color: {AppTheme.ERROR_TEXT};
+                border: 1.5px solid {AppTheme.BORDER_ACCENT};
+                font-weight: 700;
+            }}
+            QPushButton#pageNumBtn {{
+                padding: 0px;
+                font-size: 12px;
+                font-weight: 600;
+                border-radius: 8px;
+                background-color: #FFFFFF;
+                color: {AppTheme.TEXT_PRIMARY};
+                border: 1.5px solid {AppTheme.BORDER_LIGHT};
+            }}
+            QPushButton#pageNumBtn:hover:!disabled {{
+                background-color: #F5F3FF;
+                border-color: {AppTheme.BORDER_FOCUS};
+            }}
+            QPushButton#pageNumBtn:checked {{
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:1,
+                    stop:0 #DDD6FE, stop:1 #FBCFE8
+                );
+                color: {AppTheme.TEXT_PRIMARY};
+                border: 1.5px solid {AppTheme.PRIMARY_BTN};
+                font-weight: 700;
+            }}
+            QPushButton#pageNumBtn[anchor="true"] {{
+                border: 2px solid {AppTheme.ACCENT_ORANGE};
+            }}
             QPushButton#primaryBtn {{
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:0,
@@ -532,23 +966,31 @@ class MainWindow(QMainWindow):
             QPushButton#secondaryAccentBtn:hover:!disabled {{
                 background-color: #D1FAE5;
             }}
-            QLineEdit, QComboBox, QSpinBox {{
+            QLineEdit, QSpinBox {{
                 background-color: {AppTheme.BG_INPUT};
                 color: {AppTheme.TEXT_PRIMARY};
                 border: 1.5px solid {AppTheme.BORDER_LIGHT};
                 border-radius: 8px;
-                padding: 5px 10px;
+                padding: 4px 10px;
                 font-size: 12px;
                 font-weight: 500;
             }}
-            QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{
+            QSpinBox {{
+                padding: 0px 6px;
+            }}
+            QLineEdit:focus, QSpinBox:focus {{
                 border: 1.5px solid {AppTheme.BORDER_FOCUS};
             }}
-            /* 隐藏 QComboBox 原生箭头，改用干净无原生箭头的下拉区域 */
+            QComboBox {{
+                color: {AppTheme.TEXT_PRIMARY};
+                font-size: 12px;
+                font-weight: 500;
+                border: none;
+                background: transparent;
+            }}
             QComboBox::drop-down {{
-                subcontrol-origin: padding;
-                subcontrol-position: top right;
-                width: 14px;
+                width: 0px;
+                height: 0px;
                 border: none;
                 background: transparent;
             }}
@@ -558,7 +1000,6 @@ class MainWindow(QMainWindow):
                 height: 0px;
                 border: none;
             }}
-            /* 彻底移除 QSpinBox 原生上下箭头 */
             QSpinBox::up-button, QSpinBox::down-button {{
                 width: 0px;
                 height: 0px;
@@ -656,6 +1097,7 @@ class MainWindow(QMainWindow):
             self._rebuild_file_list(select_last=True)
             self._set_status(f"已载入 {len(self._files)} 份 PDF", AppTheme.TEXT_SECONDARY)
 
+        self._sync_page_selectors_with_active_pdf()
         self._refresh_ui_state()
 
         if errors:
@@ -695,6 +1137,7 @@ class MainWindow(QMainWindow):
             return
         self._files[row], self._files[target] = self._files[target], self._files[row]
         self._rebuild_file_list(select_row=target)
+        self._sync_page_selectors_with_active_pdf()
         self._refresh_ui_state()
 
     def _remove_selected(self) -> None:
@@ -713,12 +1156,14 @@ class MainWindow(QMainWindow):
                     self._clear_password(removed.path)
 
         self._rebuild_file_list(select_row=first_row)
+        self._sync_page_selectors_with_active_pdf()
         self._refresh_ui_state()
 
     def _clear_files(self) -> None:
         self._files.clear()
         self._passwords.clear()
         self._file_list.clear()
+        self._sync_page_selectors_with_active_pdf(force=True)
         self._refresh_ui_state()
         self._set_status("已清空文件列表", AppTheme.TEXT_SECONDARY)
 
@@ -729,6 +1174,27 @@ class MainWindow(QMainWindow):
         if 0 <= row < len(self._files):
             return self._files[row]
         return self._files[0]
+
+    def _sync_page_selectors_with_active_pdf(self, force: bool = False) -> None:
+        active = self._active_pdf()
+        if active is None:
+            key = None
+            page_count = 0
+        else:
+            effective_pages = 0 if active.needs_password else active.page_count
+            key = (self._norm_path(active.path), effective_pages, active.needs_password)
+            page_count = effective_pages
+
+        if not force and key == self._last_selector_pdf_key:
+            return
+
+        self._last_selector_pdf_key = key
+        self._split_page_selector.set_total_pages(page_count)
+        self._img_page_selector.set_total_pages(page_count)
+
+    def _on_file_selection_changed(self) -> None:
+        self._sync_page_selectors_with_active_pdf()
+        self._refresh_ui_state()
 
     def _refresh_ui_state(self) -> None:
         busy = self._worker is not None and self._worker.isRunning()
@@ -766,6 +1232,9 @@ class MainWindow(QMainWindow):
         self._btn_run_merge.setEnabled(can_merge)
         self._btn_run_compress.setEnabled(has_one)
         self._btn_run_to_img.setEnabled(has_one)
+
+        self._split_page_selector.set_controls_enabled(not busy)
+        self._img_page_selector.set_controls_enabled(not busy)
 
         self._lbl_merge_tip.setText(
             f"当前将按顺序合并 {count} 份文件（共 {total_pages} 页）"
@@ -832,6 +1301,7 @@ class MainWindow(QMainWindow):
             if pw is not None:
                 self._set_password(target_path, pw)
                 self._rebuild_file_list(select_row=self._file_list.currentRow())
+                self._sync_page_selectors_with_active_pdf()
                 self._worker = None
                 retry_cb()
                 return
@@ -848,6 +1318,7 @@ class MainWindow(QMainWindow):
             return
         pdf_info: PdfInfo = target
         self._rebuild_file_list(select_row=self._file_list.currentRow())
+        self._sync_page_selectors_with_active_pdf()
         default_name = str(Path(pdf_info.path).with_name(f"{Path(pdf_info.path).stem}_拆分.pdf"))
         out_path, _ = QFileDialog.getSaveFileName(
             self,
@@ -857,7 +1328,7 @@ class MainWindow(QMainWindow):
         )
         if not out_path:
             return
-        expr = self._txt_split_pages.text()
+        expr = self._split_page_selector.text()
         pw = self._get_password(pdf_info.path)
 
         def _run_split_task() -> None:
@@ -894,6 +1365,7 @@ class MainWindow(QMainWindow):
             if not self._ensure_pdf_unlocked(info):
                 return
         self._rebuild_file_list(select_row=self._file_list.currentRow())
+        self._sync_page_selectors_with_active_pdf()
 
         first_dir = str(Path(self._files[0].path).parent)
         default_name = str(Path(first_dir) / "合并输出.pdf")
@@ -931,6 +1403,7 @@ class MainWindow(QMainWindow):
             return
         pdf_info: PdfInfo = target
         self._rebuild_file_list(select_row=self._file_list.currentRow())
+        self._sync_page_selectors_with_active_pdf()
         preset = self._cmb_compress_preset.currentData() or "balanced"
         default_name = str(Path(pdf_info.path).with_name(f"{Path(pdf_info.path).stem}_已压小.pdf"))
         out_path, _ = QFileDialog.getSaveFileName(
@@ -983,6 +1456,7 @@ class MainWindow(QMainWindow):
             return
         pdf_info: PdfInfo = target
         self._rebuild_file_list(select_row=self._file_list.currentRow())
+        self._sync_page_selectors_with_active_pdf()
         default_dir = str(Path(pdf_info.path).with_name(f"{Path(pdf_info.path).stem}_图片"))
         out_dir = QFileDialog.getExistingDirectory(
             self,
@@ -993,7 +1467,7 @@ class MainWindow(QMainWindow):
             return
         fmt = self._cmb_img_fmt.currentData() or "png"
         dpi = self._spn_dpi.value()
-        expr = self._txt_img_pages.text()
+        expr = self._img_page_selector.text()
         pw = self._get_password(pdf_info.path)
 
         def _run_to_images_task() -> None:
