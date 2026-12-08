@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +33,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QTabWidget,
@@ -49,14 +49,11 @@ from core.pdf_service import (
     format_bytes,
     inspect_pdf,
     merge_pdfs,
-    parse_page_ranges,
     pdf_to_images,
     split_pdf,
 )
 from core.worker import PdfTaskWorker
 from ui.theme import AppTheme
-
-MAX_PAGE_BUTTONS = 24
 
 
 class PageNumberButton(QPushButton):
@@ -314,7 +311,7 @@ class CenteredComboBox(QComboBox):
 
 
 class FlowRowContainer(QWidget):
-    """按实际行数自适应高度的流式换行容器（上下内边距承接垂直余量，避免页码被裁剪）"""
+    """按实际行数自适应高度的流式换行容器"""
 
     def __init__(
             self,
@@ -418,24 +415,23 @@ class FlowRowContainer(QWidget):
 
 
 class PageRangeSelector(QWidget):
-    """页码选择器（默认挑选多个页面；开启范围开关后支持起止双点连选 + 表达式双向同步）"""
+    """页码选择器：顶部工具栏紧贴卡片上方（保留边距），左下方页码滚动区，右下角承接主按钮"""
 
-    def __init__(self, placeholder: str = "例如：1-3, 5, 8-10", parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._total_pages = 0
         self._selected_pages: set[int] = set()
         self._range_anchor: int | None = None
         self._range_mode = False
-        self._syncing = False
         self._page_buttons: dict[int, PageNumberButton] = {}
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(6)
-        root.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinAndMaxSize)
 
         toolbar = QHBoxLayout()
+        toolbar.setContentsMargins(0, 0, 0, 0)
         toolbar.setSpacing(8)
 
         self._btn_range_toggle = QPushButton("范围选择：关")
@@ -458,48 +454,63 @@ class PageRangeSelector(QWidget):
         self._btn_clear_pages.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_clear_pages.clicked.connect(self._clear_selection)
 
-        self._lbl_hint = QLabel("未载入 PDF")
-        self._lbl_hint.setStyleSheet(f"color: {AppTheme.TEXT_MUTED}; font-size: 11px; font-weight: 500;")
+        self._lbl_expr = QLabel("全部页面")
+        self._lbl_expr.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-size: 12px; font-weight: 600;")
+        self._lbl_expr.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         toolbar.addWidget(self._btn_range_toggle)
         toolbar.addWidget(self._btn_select_all)
         toolbar.addWidget(self._btn_clear_pages)
-        toolbar.addWidget(self._lbl_hint, stretch=1)
+        toolbar.addWidget(self._lbl_expr, stretch=1)
         root.addLayout(toolbar)
 
-        self.button_container = FlowRowContainer(h_spacing=6, v_spacing=6, v_padding=2, parent=self)
-        self.button_container.setVisible(False)
-        root.addWidget(self.button_container)
+        self._bottom_row = QHBoxLayout()
+        self._bottom_row.setContentsMargins(0, 0, 0, 0)
+        self._bottom_row.setSpacing(12)
 
-        input_row = QHBoxLayout()
-        input_row.setSpacing(10)
+        self._scroll_area = QScrollArea(self)
+        self._scroll_area.setWidgetResizable(True)
+        self._scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._scroll_area.setFixedHeight(68)
+        self._scroll_area.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
 
-        lbl = QLabel("页码表达式（留空则全部）：")
-        lbl.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-weight: 600; font-size: 12px;")
-        input_row.addWidget(lbl)
+        self.button_container = FlowRowContainer(h_spacing=6, v_spacing=6, v_padding=2, parent=self._scroll_area)
+        self._scroll_area.setWidget(self.button_container)
 
-        self.line_edit = QLineEdit(self)
-        self.line_edit.setPlaceholderText(placeholder)
-        self.line_edit.textChanged.connect(self._on_text_changed)
-        input_row.addWidget(self.line_edit, stretch=1)
+        self._bottom_row.addWidget(self._scroll_area, stretch=1)
+        root.addLayout(self._bottom_row)
 
-        root.addLayout(input_row)
+        self._refresh_expr_label()
         self._refresh_controls_enabled()
 
-    def text(self) -> str:
-        return self.line_edit.text()
+    def bottom_row_layout(self) -> QHBoxLayout:
+        return self._bottom_row
 
-    def _default_hint_text(self) -> str:
-        if self._range_mode:
-            return f"共 {self._total_pages} 页（范围模式）：依次点击起始页与结束页即可连选（按住 Ctrl 可追加）"
-        return f"共 {self._total_pages} 页（挑选页面）：点击页码可逐个勾选或取消多个页面"
+    def text(self) -> str:
+        if not self._selected_pages or self._total_pages <= 0:
+            return ""
+        return self._format_pages_to_expr(sorted(self._selected_pages))
+
+    def _refresh_expr_label(self) -> None:
+        if self._total_pages <= 0:
+            self._lbl_expr.setText("全部页面")
+            self._lbl_expr.setStyleSheet(f"color: {AppTheme.TEXT_MUTED}; font-size: 12px; font-weight: 500;")
+            return
+        expr = self.text()
+        if expr:
+            self._lbl_expr.setText(expr)
+            self._lbl_expr.setStyleSheet(f"color: {AppTheme.TEXT_PRIMARY}; font-size: 12px; font-weight: 700;")
+        else:
+            self._lbl_expr.setText("全部页面")
+            self._lbl_expr.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
 
     def _on_range_mode_toggled(self, checked: bool) -> None:
         self._range_mode = bool(checked)
         self._range_anchor = None
         self._btn_range_toggle.setText("范围选择：开" if self._range_mode else "范围选择：关")
-        if 0 < self._total_pages <= MAX_PAGE_BUTTONS:
-            self._lbl_hint.setText(self._default_hint_text())
         self._refresh_buttons_visual()
         self._refresh_controls_enabled()
 
@@ -510,72 +521,51 @@ class PageRangeSelector(QWidget):
         self._range_anchor = None
         self._page_buttons.clear()
 
-        self._syncing = True
-        try:
-            self.line_edit.clear()
-        finally:
-            self._syncing = False
-
         if safe_total <= 0:
             self.button_container.clear_widgets()
-            self.button_container.setVisible(False)
-            self._lbl_hint.setText("未载入 PDF（加密文件请先解锁）")
-        elif safe_total <= MAX_PAGE_BUTTONS:
+        else:
             buttons: list[QPushButton] = []
             for p in range(1, safe_total + 1):
                 btn = PageNumberButton(p, self)
                 btn.clicked.connect(lambda _checked=False, page=p: self._on_page_button_clicked(page))
                 self._page_buttons[p] = btn
                 buttons.append(btn)
-            self.button_container.setVisible(True)
             self.button_container.set_widgets(buttons)
-            self._lbl_hint.setText(self._default_hint_text())
-        else:
-            self.button_container.clear_widgets()
-            self.button_container.setVisible(False)
-            self._lbl_hint.setText(f"共 {safe_total} 页（页数较多已折叠按键），请直接在下方输入页码范围")
 
+        self._scroll_area.setVisible(True)
+        self._refresh_expr_label()
         self._refresh_buttons_visual()
         self._refresh_controls_enabled()
         self.button_container.propagate_layout_update()
 
     def set_controls_enabled(self, enabled: bool) -> None:
-        has_btn_grid = 0 < self._total_pages <= MAX_PAGE_BUTTONS
-        self._btn_range_toggle.setEnabled(enabled and has_btn_grid)
-        self._btn_select_all.setEnabled(enabled and has_btn_grid)
-        self._btn_clear_pages.setEnabled(
-            enabled and (bool(self._selected_pages) or bool(self.line_edit.text().strip())))
-        self.line_edit.setEnabled(enabled)
+        has_pages = self._total_pages > 0
+        self._btn_range_toggle.setEnabled(enabled and has_pages)
+        self._btn_select_all.setEnabled(enabled and has_pages)
+        self._btn_clear_pages.setEnabled(enabled and bool(self._selected_pages))
         for btn in self._page_buttons.values():
             btn.setEnabled(enabled)
             btn.update()
 
     def _refresh_controls_enabled(self) -> None:
-        has_pages = 0 < self._total_pages <= MAX_PAGE_BUTTONS
+        has_pages = self._total_pages > 0
         self._btn_range_toggle.setEnabled(has_pages)
         self._btn_select_all.setEnabled(has_pages)
-        self._btn_clear_pages.setEnabled(bool(self._selected_pages) or bool(self.line_edit.text().strip()))
+        self._btn_clear_pages.setEnabled(bool(self._selected_pages))
 
     def _select_all(self) -> None:
         if self._total_pages <= 0:
             return
         self._range_anchor = None
         self._selected_pages = set(range(1, self._total_pages + 1))
-        self._sync_to_line_edit()
-        self._lbl_hint.setText(f"已全选第 1-{self._total_pages} 页")
+        self._refresh_expr_label()
         self._refresh_buttons_visual()
         self._refresh_controls_enabled()
 
     def _clear_selection(self) -> None:
         self._range_anchor = None
         self._selected_pages.clear()
-        self._syncing = True
-        try:
-            self.line_edit.clear()
-        finally:
-            self._syncing = False
-        if 0 < self._total_pages <= MAX_PAGE_BUTTONS:
-            self._lbl_hint.setText(self._default_hint_text())
+        self._refresh_expr_label()
         self._refresh_buttons_visual()
         self._refresh_controls_enabled()
 
@@ -592,19 +582,12 @@ class PageRangeSelector(QWidget):
                 self._selected_pages.remove(page)
             else:
                 self._selected_pages.add(page)
-            self._lbl_hint.setText(
-                f"已挑选 {len(self._selected_pages)} 个页面（点击可增减，开启“范围选择”可连选区间）"
-                if self._selected_pages
-                else self._default_hint_text()
-            )
         elif self._range_anchor is None:
             self._range_anchor = page
             if append_mode:
                 self._selected_pages.add(page)
-                self._lbl_hint.setText(f"已追加起点第 {page} 页，请点击结束页")
             else:
                 self._selected_pages = {page}
-                self._lbl_hint.setText(f"已选起点第 {page} 页，请点击结束页（再点第 {page} 页可单选该页）")
         else:
             start_p = min(self._range_anchor, page)
             end_p = max(self._range_anchor, page)
@@ -614,40 +597,9 @@ class PageRangeSelector(QWidget):
             else:
                 self._selected_pages = new_range
             self._range_anchor = None
-            range_desc = f"第 {start_p} 页" if start_p == end_p else f"第 {start_p}-{end_p} 页"
-            self._lbl_hint.setText(f"已选 {range_desc}（点击任意页码可随时重选，按住 Ctrl 可追加）")
 
-        self._sync_to_line_edit()
+        self._refresh_expr_label()
         self._refresh_buttons_visual()
-        self._refresh_controls_enabled()
-
-    def _sync_to_line_edit(self) -> None:
-        expr = self._format_pages_to_expr(sorted(self._selected_pages))
-        self._syncing = True
-        try:
-            self.line_edit.setText(expr)
-        finally:
-            self._syncing = False
-
-    def _on_text_changed(self, text: str) -> None:
-        if self._syncing:
-            return
-        if self._total_pages <= 0 or self._total_pages > MAX_PAGE_BUTTONS:
-            self._refresh_controls_enabled()
-            return
-
-        cleaned = text.strip()
-        self._range_anchor = None
-        if not cleaned:
-            self._selected_pages.clear()
-            self._refresh_buttons_visual()
-            self._refresh_controls_enabled()
-            return
-
-        parsed = self._try_parse_pages_for_preview(cleaned, self._total_pages)
-        if parsed is not None:
-            self._selected_pages = parsed
-            self._refresh_buttons_visual()
         self._refresh_controls_enabled()
 
     def _refresh_buttons_visual(self) -> None:
@@ -674,39 +626,6 @@ class PageRangeSelector(QWidget):
                 start = prev = p
         ranges.append(f"{start}-{prev}" if start != prev else str(start))
         return ", ".join(ranges)
-
-    @staticmethod
-    def _try_parse_pages_for_preview(expr: str, total_pages: int) -> set[int] | None:
-        try:
-            indices = parse_page_ranges(expr, total_pages)
-            return {idx + 1 for idx in indices}
-        except ValueError:
-            normalized = expr.replace("，", ",").replace("～", "-").replace("~", "-").replace("—", "-")
-            result: set[int] = set()
-            for raw_part in normalized.split(","):
-                part = raw_part.strip()
-                if not part:
-                    continue
-                if "-" in part:
-                    bounds = [b.strip() for b in part.split("-")]
-                    if len(bounds) != 2 or not bounds[1]:
-                        return None
-                    if not re.fullmatch(r"\d+", bounds[0]) or not re.fullmatch(r"\d+", bounds[1]):
-                        return None
-                    a, b = int(bounds[0]), int(bounds[1])
-                    if 1 <= a <= b <= total_pages:
-                        result.update(range(a, b + 1))
-                    else:
-                        return None
-                else:
-                    if not re.fullmatch(r"\d+", part):
-                        return None
-                    p = int(part)
-                    if 1 <= p <= total_pages:
-                        result.add(p)
-                    else:
-                        return None
-            return result
 
 
 class DropZoneFrame(QFrame):
@@ -919,7 +838,8 @@ class MainWindow(QMainWindow):
         root_layout.addLayout(top_layout, stretch=3)
 
         self._tabs = QTabWidget(self)
-        self._tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self._tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._tabs.setFixedHeight(182)
         self._tabs.addTab(self._build_split_tab(), "拆分页面")
         self._tabs.addTab(self._build_merge_tab(), "合并 PDF")
         self._tabs.addTab(self._build_compress_tab(), "压小体积")
@@ -972,40 +892,33 @@ class MainWindow(QMainWindow):
 
     def _build_split_tab(self) -> QWidget:
         w = QWidget(self)
-        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(10)
-        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinAndMaxSize)
+        layout.setContentsMargins(16, 10, 16, 12)
+        layout.setSpacing(6)
 
-        desc = QLabel("使用当前选中的 PDF（未选中时默认使用列表第一份），按页码提取为独立新文件。")
-        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
+        self._split_page_selector = PageRangeSelector(self)
+        layout.addWidget(self._split_page_selector)
 
-        self._split_page_selector = PageRangeSelector("例如：1-3, 5, 8-10", self)
-
-        action_row = QHBoxLayout()
-        action_row.addStretch(1)
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 0, 0, 0)
+        btn_row.addStretch(1)
         self._btn_run_split = QPushButton("开始拆分并另存")
         self._btn_run_split.setObjectName("primaryBtn")
+        self._btn_run_split.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._btn_run_split.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_split.clicked.connect(self._on_run_split)
-        action_row.addWidget(self._btn_run_split)
-
-        layout.addWidget(desc)
-        layout.addWidget(self._split_page_selector)
-        layout.addLayout(action_row)
+        btn_row.addWidget(self._btn_run_split)
+        layout.addLayout(btn_row)
+        layout.addStretch(1)
         return w
 
     def _build_merge_tab(self) -> QWidget:
         w = QWidget(self)
-        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(12)
-        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinAndMaxSize)
-
-        top_block = QVBoxLayout()
-        top_block.setSpacing(6)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
 
         desc = QLabel("按上方文件列表的先后顺序，将多份 PDF 合并为一份新 PDF（可用“上移/下移”调整顺序）。")
         desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500;")
@@ -1014,32 +927,28 @@ class MainWindow(QMainWindow):
         self._lbl_merge_tip = QLabel("至少需要 2 份 PDF 才能合并")
         self._lbl_merge_tip.setStyleSheet(f"color: {AppTheme.TEXT_MUTED}; font-size: 12px; font-weight: 600;")
 
-        top_block.addWidget(desc)
-        top_block.addWidget(self._lbl_merge_tip)
-
         bottom_row = QHBoxLayout()
+        bottom_row.setContentsMargins(0, 0, 0, 0)
         bottom_row.addStretch(1)
         self._btn_run_merge = QPushButton("合并并另存")
         self._btn_run_merge.setObjectName("primaryBtn")
+        self._btn_run_merge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._btn_run_merge.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_merge.clicked.connect(self._on_run_merge)
         bottom_row.addWidget(self._btn_run_merge)
 
-        layout.addLayout(top_block)
+        layout.addWidget(desc)
+        layout.addWidget(self._lbl_merge_tip)
         layout.addStretch(1)
         layout.addLayout(bottom_row)
         return w
 
     def _build_compress_tab(self) -> QWidget:
         w = QWidget(self)
-        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(18, 14, 18, 14)
-        layout.setSpacing(10)
-        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinAndMaxSize)
-
-        top_block = QVBoxLayout()
-        top_block.setSpacing(6)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
 
         desc = QLabel("按实际渲染 DPI 压制超清内嵌图像并清理冗余对象。扫描件/多图 PDF 效果明显；纯文字 PDF 空间有限。")
         desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500;")
@@ -1062,36 +971,34 @@ class MainWindow(QMainWindow):
         preset_row.addWidget(self._cmb_compress_preset)
         preset_row.addStretch(1)
 
-        top_block.addWidget(desc)
-        top_block.addLayout(preset_row)
-
         bottom_row = QHBoxLayout()
+        bottom_row.setContentsMargins(0, 0, 0, 0)
         bottom_row.addStretch(1)
         self._btn_run_compress = QPushButton("开始压小并另存")
         self._btn_run_compress.setObjectName("primaryBtn")
+        self._btn_run_compress.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._btn_run_compress.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_compress.clicked.connect(self._on_run_compress)
         bottom_row.addWidget(self._btn_run_compress)
 
-        layout.addLayout(top_block)
+        layout.addWidget(desc)
+        layout.addLayout(preset_row)
         layout.addStretch(1)
         layout.addLayout(bottom_row)
         return w
 
     def _build_to_images_tab(self) -> QWidget:
         w = QWidget(self)
-        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(10)
-        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinAndMaxSize)
+        layout.setContentsMargins(16, 10, 16, 12)
+        layout.setSpacing(6)
 
-        desc = QLabel("将 PDF 页面渲染导出为图片到指定文件夹，适合发图预览、插入文档或逐页查看。")
-        desc.setStyleSheet(f"color: {AppTheme.TEXT_SECONDARY}; font-size: 12px;")
-
-        self._img_page_selector = PageRangeSelector("例如：1-5", self)
+        self._img_page_selector = PageRangeSelector(self)
+        layout.addWidget(self._img_page_selector)
 
         row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
 
         lbl_f = QLabel("格式：")
@@ -1126,13 +1033,13 @@ class MainWindow(QMainWindow):
 
         self._btn_run_to_img = QPushButton("导出图片")
         self._btn_run_to_img.setObjectName("primaryBtn")
+        self._btn_run_to_img.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._btn_run_to_img.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_run_to_img.clicked.connect(self._on_run_to_images)
         row.addWidget(self._btn_run_to_img)
 
-        layout.addWidget(desc)
-        layout.addWidget(self._img_page_selector)
         layout.addLayout(row)
+        layout.addStretch(1)
         return w
 
     def _apply_base_styles(self) -> None:
