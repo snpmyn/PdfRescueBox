@@ -351,7 +351,9 @@ def compress_pdf(
     jpeg_quality = cfg["jpeg_quality"]
 
     src_file = Path(input_path)
-    input_size = src_file.stat().st_size
+    out_file = Path(output_path)
+    same_path = src_file.resolve() == out_file.resolve()
+    input_size = src_file.stat().st_size if src_file.is_file() else 0
 
     doc = _open_pdf(input_path, password=password)
     try:
@@ -392,14 +394,22 @@ def compress_pdf(
                     f"正在优化图像 ({idx}/{len(xref_order)})...",
                 )
 
-        out_file = Path(output_path)
         out_file.parent.mkdir(parents=True, exist_ok=True)
-        doc.save(
-            str(out_file),
-            garbage=4,
-            deflate=True,
-            clean=True,
-        )
+        if same_path:
+            doc.save(
+                str(out_file),
+                garbage=4,
+                deflate=True,
+                clean=True,
+                incremental=True,
+            )
+        else:
+            doc.save(
+                str(out_file),
+                garbage=4,
+                deflate=True,
+                clean=True,
+            )
     finally:
         doc.close()
 

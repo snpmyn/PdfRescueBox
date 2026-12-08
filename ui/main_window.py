@@ -382,10 +382,13 @@ class PageRangeSelector(QWidget):
         for page, btn in self._page_buttons.items():
             is_selected = page in self._selected_pages
             is_anchor = page == self._range_anchor
+            anchor_prop = "true" if is_anchor else "false"
+            state_changed = btn.isChecked() != is_selected or btn.property("anchor") != anchor_prop
             btn.setChecked(is_selected)
-            btn.setProperty("anchor", "true" if is_anchor else "false")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+            if state_changed:
+                btn.setProperty("anchor", anchor_prop)
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
 
     @staticmethod
     def _format_pages_to_expr(sorted_pages: list[int]) -> str:
@@ -507,6 +510,7 @@ class MainWindow(QMainWindow):
         self._retry_callback: Callable[[], None] | None = None
         self._retry_target_path: str | None = None
         self._last_selector_pdf_key: tuple[str, int, bool] | None = None
+        self._force_close_after_worker = False
 
         self._init_ui()
         self._apply_base_styles()
@@ -1118,7 +1122,6 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(text)
             item.setToolTip(info.path)
             self._file_list.addItem(item)
-        self._file_list.blockSignals(False)
 
         if self._files:
             if select_last:
@@ -1127,6 +1130,7 @@ class MainWindow(QMainWindow):
                 self._file_list.setCurrentRow(max(0, min(len(self._files) - 1, select_row)))
             elif self._file_list.currentRow() < 0:
                 self._file_list.setCurrentRow(0)
+        self._file_list.blockSignals(False)
 
     def _move_selected(self, delta: int) -> None:
         row = self._file_list.currentRow()
@@ -1137,7 +1141,7 @@ class MainWindow(QMainWindow):
             return
         self._files[row], self._files[target] = self._files[target], self._files[row]
         self._rebuild_file_list(select_row=target)
-        self._sync_page_selectors_with_active_pdf()
+        self._sync_page_selectors_with_active_pdf(force=True)
         self._refresh_ui_state()
 
     def _remove_selected(self) -> None:
@@ -1156,13 +1160,15 @@ class MainWindow(QMainWindow):
                     self._clear_password(removed.path)
 
         self._rebuild_file_list(select_row=first_row)
-        self._sync_page_selectors_with_active_pdf()
+        self._sync_page_selectors_with_active_pdf(force=True)
         self._refresh_ui_state()
 
     def _clear_files(self) -> None:
         self._files.clear()
         self._passwords.clear()
+        self._file_list.blockSignals(True)
         self._file_list.clear()
+        self._file_list.blockSignals(False)
         self._sync_page_selectors_with_active_pdf(force=True)
         self._refresh_ui_state()
         self._set_status("已清空文件列表", AppTheme.TEXT_SECONDARY)
@@ -1309,7 +1315,14 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "处理失败", err_msg)
 
     def _on_worker_finished(self) -> None:
+        finished_worker = self._worker
         self._worker = None
+        if finished_worker is not None:
+            finished_worker.deleteLater()
+        if self._force_close_after_worker:
+            self._force_close_after_worker = False
+            self.close()
+            return
         self._refresh_ui_state()
 
     def _on_run_split(self) -> None:
@@ -1527,15 +1540,22 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._worker is not None and self._worker.isRunning():
+            if self._force_close_after_worker:
+                event.ignore()
+                return
             reply = QMessageBox.question(
                 self,
                 "任务仍在运行",
-                "当前有 PDF 任务正在后台处理，确定要立即退出吗？",
+                "当前有 PDF 任务正在后台处理，确定要等待任务结束后退出吗？",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
             if reply != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-            self._worker.wait(3000)
+            self._force_close_after_worker = True
+            self.setEnabled(False)
+            self._set_status("正在等待当前任务安全结束...", AppTheme.TEXT_PRIMARY)
+            event.ignore()
+            return
         super().closeEvent(event)
